@@ -1242,6 +1242,9 @@ pub fn check(file: &FileInfo, src: &str, include_tests: bool) -> Vec<Finding> {
                     .entry(line)
                     .or_insert_with(|| code_skip_until(file, text.line(line)));
                 if until.is_some_and(|end| at - text.line_start(line) < end) {
+                    // A match that starts in a comment can run on into live code, so look again
+                    // from just after its start rather than from its end.
+                    pos = next_after_start;
                     continue;
                 }
             }
@@ -1299,6 +1302,11 @@ pub fn check(file: &FileInfo, src: &str, include_tests: bool) -> Vec<Finding> {
             }
             if let Some(unless) = &c.unless
                 && unless.is_match(unless_scope(c, file, &text, line, at, m.end()))
+            {
+                continue;
+            }
+            if c.rule.id == "agent.sensitive-file-access"
+                && agent::negated_sensitive_file(line_prefix(&text, line, at))
             {
                 continue;
             }

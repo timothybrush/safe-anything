@@ -19,6 +19,9 @@ fn rust(f: &FileInfo) -> bool {
 fn jvm(f: &FileInfo) -> bool {
     f.ext_in(&["java", "kt", "kts", "scala", "sc", "groovy"])
 }
+fn java(f: &FileInfo) -> bool {
+    f.ext == "java"
+}
 fn kotlin(f: &FileInfo) -> bool {
     f.ext_in(&["kt", "kts"])
 }
@@ -824,6 +827,15 @@ pub static RULES: &[Rule] = &[
         "Set SESSION_COOKIE_SECURE, SESSION_COOKIE_HTTPONLY and CSRF_COOKIE_SECURE to True outside local development."
     ),
     rule!(
+        "code.insecure-cookie",
+        Low,
+        java,
+        r"\.\s*(?:setSecure|setHttpOnly)\s*\(\s*false\s*\)",
+        None,
+        "A cookie is set without HttpOnly or Secure, so scripts or plain HTTP can read it.",
+        "Call setSecure(true), setHttpOnly(true) and setSameSite before adding the cookie to the response."
+    ),
+    rule!(
         "code.jwt-none",
         High,
         js_py,
@@ -851,6 +863,18 @@ pub static RULES: &[Rule] = &[
         ),
         "A secret value is made with a non-cryptographic random generator, which can be predicted.",
         "Use crypto.randomUUID() / crypto.getRandomValues() in JS, or the secrets module in Python."
+    ),
+    // Java: the value is often made on one line and named on the next
+    // (`float r = new Random().nextFloat(); String rememberMeKey = ...`), so a secret-like name
+    // within the next 200 characters counts.
+    rule!(
+        "code.insecure-random",
+        Medium,
+        jvm,
+        r"(?:\bnew\s+(?:java\.util\.)?Random\s*\([^)]*\)|\bMath\.random\s*\(\s*\)|\b(?:java\.util\.concurrent\.)?ThreadLocalRandom\.current\s*\(\s*\))[\s\S]{0,200}?(?:(?:\b|_)(?i:token|secret|password|passwd|nonce|salt|session|otp|csrf|api_?key|remember)|[a-z](?:Token|Secret|Password|Nonce|Salt|Session|Otp|Key|Csrf))",
+        None,
+        "A secret value is made with a non-cryptographic random generator, which can be predicted.",
+        "Use java.security.SecureRandom for tokens, keys and session values."
     ),
     rule!(
         "code.debug-enabled",
