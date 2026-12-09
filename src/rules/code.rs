@@ -377,11 +377,56 @@ pub static RULES: &[Rule] = &[
         "Code is evaluated from a string at run time; if any part comes from input, an attacker can run code.",
         "Remove eval. Parse data with JSON.parse / json.loads, or map allowed inputs to functions."
     ),
+    // Python's `exec` runs a whole block of code from a string, the way `eval` runs one
+    // expression. Only Python: in JavaScript and Ruby a bare `exec(` is a process call, which
+    // `code.command-injection` already covers.
+    //
+    // The line is read from its start so the text before the call says whether it is code: a
+    // quoted span is consumed whole, so `exec(` inside one (`s = "exec("`, `compile(src, "x",
+    // "exec")`, `hint = "use exec(code)"`) is never a candidate. The spans are escape-aware, or
+    // an escaped quote (`print("a\"b")`) would end the span early and hide a real call after it.
+    // A `unless` cannot do this job, because `code.eval` is a LINE_TAIL rule: its scope starts at
+    // the match, so the opening quote is already gone, and a `"exec(` further along the line
+    // would silence a real call before it. The guard still keeps a method named `exec`
+    // (`runner.exec(...)`) quiet.
+    rule!(
+        "code.eval",
+        High,
+        py,
+        r#"(?m)^(?:[^"'\\\n]*|\\.|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')*?(?:^|[^\w.$"'\\\n])exec\s*\("#,
+        // `def exec(self, cmd):` declares a method; the space before `exec` would otherwise
+        // satisfy the guard and the declaration would be reported as a call. The exception names
+        // `exec` itself, so a real call elsewhere on a `def` line (`def handler(): exec(code)`)
+        // and one in a default argument are still reported.
+        Some(r"^(?:async\s+)?def\s+exec\s*\("),
+        "Code is evaluated from a string at run time; if any part comes from input, an attacker can run code.",
+        "Remove exec. Parse data with JSON.parse / json.loads, or map allowed inputs to functions."
+    ),
     rule!(
         "code.command-injection",
         High,
         js,
         r#"(?m)(?:^|[^.\w\n]|\b(?:child_process|childProcess|cp)\.)(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|['"][^'"]*['"]\s*\+)"#,
+        None,
+        CMD_MSG,
+        CMD_FIX
+    ),
+    // `spawn`, `spawnSync`, `execFile` and `execFileSync` hand the whole command to a shell
+    // when `{ shell: true }` is passed, so a request value in it can run other commands the
+    // way `exec` already does. The option has to sit on the same line as the call, and the
+    // search for it stops at the call's own closing parenthesis: without that, a
+    // `spawn(..., { shell: false });` on the same line as an unrelated `{ shell: true }` was
+    // reported. Quoted strings are consumed as units first, so a `)` inside one
+    // (`["--format=%h)"]`) does not end the call; without that the case was missed. The regex
+    // crate cannot match balanced parentheses, so a call inside the argument list
+    // (`spawn(getCmd(), {shell: true})`) is read as one non-nested pair, and an unbalanced `)`
+    // or a `;` ends the search. The key may be quoted, which enables the shell exactly as the
+    // bare key does.
+    rule!(
+        "code.command-injection",
+        High,
+        js,
+        r#"(?m)(?:^|[^.\w\n]|\b(?:child_process|childProcess|cp)\.)(?:spawn|spawnSync|execFile|execFileSync)\s*\((?:[^()"'\\\n]|\\.|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`|\((?:[^()"'\\\n]|\\.|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`|\((?:[^()"'\\\n]|\\.|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`)*\))*\))*?["']?shell["']?\s*:\s*true\b"#,
         None,
         CMD_MSG,
         CMD_FIX
@@ -417,7 +462,11 @@ pub static RULES: &[Rule] = &[
         "code.command-injection",
         High,
         jvm,
-        r#"Runtime\.getRuntime\(\)\.exec\(\s*(?:"[^"]*"\s*\+|[a-z_]\w*\s*\))"#,
+        concat!(
+            r#"(?:Runtime\.getRuntime\(\)|\b[a-z_]\w*)\.exec\(\s*(?:"(?:[^"\\]|\\.)*"\s*\+|[a-z_]\w*\s*[,)+]|new\s+String\s*\[\s*\]\s*\{\s*"(?:sh|bash|/bin/sh|/bin/bash|cmd|cmd\.exe)"\s*,\s*"(?:-c|/c|/C)")"#,
+            r#"|(?:(?:\bnew\s+)?ProcessBuilder|\.command)\s*\(\s*(?:(?:(?:java\.util\.)?Arrays\.asList|(?:java\.util\.)?List\.of|listOf)\s*\(\s*|new\s+String\s*\[\s*\]\s*\{\s*)?"(?:sh|bash|/bin/sh|/bin/bash|cmd|cmd\.exe)"\s*,\s*"(?:-c|/c|/C)""#,
+            r#"|\b[a-z_]\w*\.add\s*\(\s*"(?:-c|/c|/C)"\s*\)"#,
+        ),
         None,
         CMD_MSG,
         CMD_FIX
@@ -848,7 +897,12 @@ pub static RULES: &[Rule] = &[
         "code.cors-wildcard",
         Low,
         code,
-        r#"Access-Control-Allow-Origin['"]?\s*[,:]\s*['"]\*['"]"#,
+        // The header name and the `*` are written three ways: as a call with two arguments
+        // (`setHeader("Access-Control-Allow-Origin", "*")`), as one string where the `*` has no
+        // quote of its own (PHP's `header("Access-Control-Allow-Origin: *")`), and as an
+        // assignment (`response.headers["Access-Control-Allow-Origin"] = "*"`). A fixed origin
+        // has something other than `*` after the separator, so it stays quiet.
+        r#"Access-Control-Allow-Origin['"]?\s*(?:[,:]\s*['"]\*['"]|['"]?\s*[,:]\s*\*\s*['"]|['"]?\s*\]?\s*=\s*['"]\*['"])"#,
         None,
         "CORS allows every origin. Fine for public data; risky for anything behind a login.",
         "List the origins that may call the API instead of *."
@@ -885,6 +939,19 @@ pub static RULES: &[Rule] = &[
         "The app runs in debug mode; the debugger can run code and leaks internals.",
         "Turn debug off outside local development (read it from the environment)."
     ),
+    // Flask turns the debugger on outside `.run(...)` too: `app.debug = True` and
+    // `app.config["DEBUG"] = True` (also `app.config.update(DEBUG=True)`). A False value or a
+    // non-constant one stays quiet, and a `debug` attribute on another object (self.debug) is
+    // not Flask's switch.
+    rule!(
+        "code.debug-enabled",
+        Medium,
+        py,
+        r#"(?m)^\s*app\.(?:debug\s*=\s*True\b|config\[["']DEBUG["']\]\s*=\s*True\b|config\.update\([^)]*\bDEBUG\s*=\s*True\b)"#,
+        None,
+        "The app runs in debug mode; the debugger can run code and leaks internals.",
+        "Turn debug off outside local development (read it from the environment)."
+    ),
     rule!(
         "code.debug-enabled",
         Medium,
@@ -913,6 +980,27 @@ pub static RULES: &[Rule] = &[
         High,
         py,
         r"\bpickle\.loads?\s*\(|\byaml\.unsafe_load\s*\(|\bmarshal\.loads?\s*\(",
+        None,
+        DESER_MSG,
+        DESER_FIX
+    ),
+    // `node-serialize`'s `unserialize` turns `_$$ND_FUNC$$_` values back into functions with
+    // `eval`, and a value ending in `()` runs at once (CVE-2017-5941), so a cookie or request
+    // body lets the sender run code on the server. The import can carry any name, so both
+    // `serialize.unserialize(` and a bare `unserialize(` match; the word boundary before it
+    // keeps `deunserialize(` quiet, and `JSON.parse(` is a different name entirely.
+    //
+    // The line is read from its start and quoted spans are consumed whole, so `unserialize(`
+    // inside one is never a candidate. The spans are escape-aware, or an escaped quote
+    // (`print("a\"b")`) would end the span early and hide a real call after it. A `unless` cannot
+    // do this job: the scope starts at the match, so the opening quote is already gone and
+    // `const hint = "use unserialize(x)"` was reported, while a `"unserialize(` after a real
+    // call suppressed it.
+    rule!(
+        "code.unsafe-deserialization",
+        High,
+        js,
+        r#"(?m)^(?:[^"'`\\\n]*|\\.|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`)*?(?:^|[^\w$"'`\\\n])(?:\w+\.)?unserialize\s*\("#,
         None,
         DESER_MSG,
         DESER_FIX
@@ -994,6 +1082,265 @@ pub static RULES: &[Rule] = &[
         "Create users with passwords passed in at deploy time, not stored in migrations."
     ),
 ];
+
+const JVM_SHELLS: &[&str] = &["sh", "bash", "/bin/sh", "/bin/bash", "cmd", "cmd.exe"];
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn preceded_by_non_this_dot(src: &str, at: usize) -> bool {
+    let before = src[..at].trim_end();
+    let Some(before_dot) = before.strip_suffix('.') else {
+        return false;
+    };
+    let before_dot = before_dot.trim_end();
+    if let Some(stem) = before_dot.strip_suffix("this") {
+        stem.as_bytes().last().is_some_and(|&b| is_ident_byte(b))
+    } else {
+        true
+    }
+}
+
+/// Returns the slice of `prefix` in scopes still open at the end of `prefix`, with comments
+/// replaced by spaces and closed sibling `{ ... }` blocks removed.
+fn visible_enclosing_code(prefix: &str) -> String {
+    let bytes = prefix.as_bytes();
+    let mut out = String::with_capacity(prefix.len());
+    let mut brace_stack: Vec<usize> = Vec::new();
+    let mut i = 0;
+    let mut seg_start = 0;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
+                out.push_str(&prefix[seg_start..i]);
+                out.push(' ');
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                seg_start = i;
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                out.push_str(&prefix[seg_start..i]);
+                out.push(' ');
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+                seg_start = i;
+            }
+            b'"' => {
+                if bytes.get(i..i + 3) == Some(b"\"\"\"") {
+                    i += 3;
+                    while i < bytes.len() {
+                        if bytes.get(i..i + 3) == Some(b"\"\"\"") {
+                            i += 3;
+                            break;
+                        }
+                        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii() {
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                } else {
+                    i += 1;
+                    while i < bytes.len() {
+                        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii() {
+                            i += 2;
+                        } else if bytes[i] == b'"' {
+                            i += 1;
+                            break;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+            }
+            b'\'' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii() {
+                        i += 2;
+                    } else if bytes[i] == b'\'' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'{' => {
+                out.push_str(&prefix[seg_start..i]);
+                brace_stack.push(out.len());
+                out.push('{');
+                i += 1;
+                seg_start = i;
+            }
+            b'}' => {
+                out.push_str(&prefix[seg_start..i]);
+                if let Some(open_pos) = brace_stack.pop() {
+                    out.truncate(open_pos);
+                }
+                out.push(' ');
+                i += 1;
+                seg_start = i;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    out.push_str(&prefix[seg_start..]);
+    out
+}
+
+fn is_local_runtime(visible: &str, receiver: &str) -> bool {
+    let bytes = visible.as_bytes();
+    let mut bound = false;
+    for (idx, _) in visible.match_indices(receiver) {
+        if idx > 0 && is_ident_byte(bytes[idx - 1]) {
+            continue;
+        }
+        let end = idx + receiver.len();
+        if end < bytes.len() && is_ident_byte(bytes[end]) {
+            continue;
+        }
+        if preceded_by_non_this_dot(visible, idx) {
+            continue;
+        }
+        let mut rest = visible[end..].trim_start();
+        if let Some(after_colon) = rest.strip_prefix(':') {
+            let Some(eq_pos) = after_colon.find(['=', ';', '\n']) else {
+                continue;
+            };
+            if after_colon.as_bytes()[eq_pos] != b'=' {
+                continue;
+            }
+            rest = &after_colon[eq_pos..];
+        }
+        let Some(after_eq) = rest.strip_prefix('=') else {
+            continue;
+        };
+        if after_eq.starts_with('=') {
+            continue;
+        }
+        let rhs = after_eq.trim_start();
+        let rhs_after_pkg = rhs.strip_prefix("java.lang.").unwrap_or(rhs);
+        bound = if let Some(after_get) = rhs_after_pkg.strip_prefix("Runtime.getRuntime") {
+            let after_get = after_get.trim_start();
+            after_get.starts_with('(')
+                || after_get
+                    .as_bytes()
+                    .first()
+                    .is_none_or(|&b| !is_ident_byte(b))
+        } else {
+            false
+        };
+    }
+    bound
+}
+
+fn has_shell_list_add(visible: &str, list: &str) -> bool {
+    let bytes = visible.as_bytes();
+    let mut has_shell = false;
+    for (idx, _) in visible.match_indices(list) {
+        if idx > 0 && is_ident_byte(bytes[idx - 1]) {
+            continue;
+        }
+        let end = idx + list.len();
+        if end < bytes.len() && is_ident_byte(bytes[end]) {
+            continue;
+        }
+        if preceded_by_non_this_dot(visible, idx) {
+            continue;
+        }
+        let rest = visible[end..].trim_start();
+        if let Some(after_dot) = rest.strip_prefix('.') {
+            let after_dot = after_dot.trim_start();
+            if let Some(after_add) = after_dot.strip_prefix("add")
+                && after_add
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|&b| !is_ident_byte(b))
+                && let Some(after_paren) = after_add.trim_start().strip_prefix('(')
+                && let Some(after_quote) = after_paren.trim_start().strip_prefix('"')
+                && let Some((lit, after_lit)) = after_quote.split_once('"')
+                && JVM_SHELLS.contains(&lit)
+                && after_lit.trim_start().starts_with(')')
+            {
+                has_shell = true;
+            } else if let Some(after_clear) = after_dot.strip_prefix("clear")
+                && after_clear
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|&b| !is_ident_byte(b))
+                && after_clear.trim_start().starts_with('(')
+            {
+                has_shell = false;
+            }
+            continue;
+        }
+        let mut assign_rest = rest;
+        if let Some(after_colon) = assign_rest.strip_prefix(':')
+            && let Some(eq_pos) = after_colon.find(['=', ';', '\n'])
+            && after_colon.as_bytes()[eq_pos] == b'='
+        {
+            assign_rest = &after_colon[eq_pos..];
+        }
+        if let Some(after_eq) = assign_rest.strip_prefix('=')
+            && !after_eq.starts_with('=')
+        {
+            has_shell = false;
+        }
+    }
+    has_shell
+}
+
+/// Verifies receiver-bound JVM `code.command-injection` matches (`r.exec(...)` and
+/// `args.add("-c")`) against the enclosing scope so findings anchor at the sink line without
+/// cross-variable or cross-method false positives.
+pub(crate) fn keep_jvm_command_injection(
+    file: &FileInfo,
+    src: &str,
+    at: usize,
+    matched: &str,
+) -> bool {
+    if !jvm(file) {
+        return true;
+    }
+    if matched.starts_with("Runtime.getRuntime().exec(")
+        || matched.starts_with("new ")
+        || matched.starts_with("ProcessBuilder")
+        || matched.starts_with(".command")
+    {
+        return true;
+    }
+    if let Some((receiver, _)) = matched.split_once(".exec(") {
+        if preceded_by_non_this_dot(src, at) {
+            return false;
+        }
+        let prefix = &src[..at];
+        if !prefix.contains("Runtime.getRuntime") {
+            return false;
+        }
+        return is_local_runtime(&visible_enclosing_code(prefix), receiver);
+    }
+    if let Some((list, _)) = matched.split_once(".add") {
+        if preceded_by_non_this_dot(src, at) {
+            return false;
+        }
+        let prefix = &src[..at];
+        if !prefix.contains(list) {
+            return false;
+        }
+        return has_shell_list_add(&visible_enclosing_code(prefix), list);
+    }
+    true
+}
 
 #[cfg(test)]
 mod tests {
@@ -1551,5 +1898,130 @@ mod tests {
         ] {
             assert!(!xss(s), "unexpected code.xss-inner-html for: {s}");
         }
+    }
+
+    #[test]
+    fn jvm_command_injection_catches_process_builder_and_multi_arg_runtime_exec() {
+        let java = FileInfo::new("api/ExecServlet.java");
+        let kt = FileInfo::new("api/Exec.kt");
+        let cmdi = |f: &FileInfo, s: &str| {
+            check(f, s, false)
+                .iter()
+                .any(|x| x.rule == "code.command-injection")
+        };
+        for s in [
+            r#"Runtime.getRuntime().exec("ping " + host);"#,
+            r#"Runtime.getRuntime().exec("ping " + host, env);"#,
+            r#"Runtime.getRuntime().exec(cmd);"#,
+            r#"Runtime.getRuntime().exec(args, argsEnv);"#,
+            r#"Runtime.getRuntime().exec(args, argsEnv, dir);"#,
+            r#"Runtime.getRuntime().exec(cmd + param);"#,
+            r#"Runtime.getRuntime().exec(new String[] { "sh", "-c", "echo " + param });"#,
+            r#"Runtime.getRuntime().exec(new String[] { "cmd.exe", "/c", cmd }, env);"#,
+            "Runtime r = Runtime.getRuntime();\nProcess p = r.exec(args, argsEnv);",
+            r#"new ProcessBuilder("sh", "-c", "echo " + param).start();"#,
+            r#"new ProcessBuilder("bash", "-c", cmd).start();"#,
+            r#"new ProcessBuilder("/bin/sh", "-c", cmd).start();"#,
+            r#"new ProcessBuilder("cmd.exe", "/c", "echo " + param).start();"#,
+            r#"new ProcessBuilder("cmd", "/C", cmd).start();"#,
+            r#"new ProcessBuilder(Arrays.asList("sh", "-c", cmd)).start();"#,
+            r#"new ProcessBuilder(List.of("/bin/bash", "-c", cmd)).start();"#,
+            r#"new ProcessBuilder(new String[] { "sh", "-c", cmd }).start();"#,
+            r#"new ProcessBuilder(new String[] { "cmd.exe", "/c", cmd }).start();"#,
+            r#"pb.command("sh", "-c", "echo " + param);"#,
+            r#"pb.command(Arrays.asList("cmd.exe", "/c", cmd));"#,
+            r#"pb.command(List.of("sh", "-c", cmd));"#,
+            r#"pb.command(new String[] { "sh", "-c", cmd });"#,
+            "argList.add(\"sh\");\nargList.add(\"-c\");\nargList.add(\"echo \" + param);",
+            "argList.add(\"cmd.exe\");\nargList.add(\"/c\");",
+            "args.add(\"sh\");\nlogger.info(\"running command\");\nargs.add(\"-c\");\nargs.add(cmd);",
+        ] {
+            assert!(cmdi(&java, s), "expected code.command-injection for: {s}");
+        }
+        for s in [
+            r#"ProcessBuilder("sh", "-c", cmd).start()"#,
+            r#"ProcessBuilder(listOf("/bin/sh", "-c", cmd)).start()"#,
+            "argList.add(\"sh\")\nargList.add(\"-c\")",
+            "val r: Runtime = Runtime.getRuntime()\nr.exec(cmd)",
+        ] {
+            assert!(
+                cmdi(&kt, s),
+                "expected Kotlin code.command-injection for: {s}"
+            );
+        }
+        for s in [
+            r#"Runtime.getRuntime().exec("git status");"#,
+            r#"Runtime.getRuntime().exec("git status", env);"#,
+            r#"Runtime.getRuntime().exec(new String[] { "git", "status" });"#,
+            "Runtime r = Runtime.getRuntime();\nProcess p = r.exec(\"git status\");",
+            "Runtime r = Runtime.getRuntime();\nlong mem = r.freeMemory();",
+            "Runtime rt = Runtime.getRuntime();\ndb.exec(query);",
+            "Runtime r = Runtime.getRuntime();\nr = other;\nr.exec(query);",
+            "// Runtime r = Runtime.getRuntime();\nr.exec(query);",
+            r#"new ProcessBuilder("git", "status").start();"#,
+            r#"new ProcessBuilder("sh", "deploy.sh").start();"#,
+            r#"new ProcessBuilder(Arrays.asList("git", "log", "--oneline")).start();"#,
+            r#"new ProcessBuilder(new String[] { "git", "status" }).start();"#,
+            r#"pb.command("ls", "-la");"#,
+            r#"pb.command("sh", "deploy.sh");"#,
+            r#"pb.command(new String[] { "git", "status" });"#,
+            "ok.add(\"git\");\nok.add(\"status\");",
+            "ok.add(\"sh\");\nok.add(\"deploy.sh\");",
+            "a.add(\"sh\");\nb.add(\"-c\");",
+            "flags.add(\"-c\");",
+            "args.add(\"sh\");\nargs.clear();\nargs.add(\"grep\");\nargs.add(\"-c\");",
+        ] {
+            assert!(
+                !cmdi(&java, s),
+                "unexpected code.command-injection for: {s}"
+            );
+        }
+
+        let cmdi_lines = |s: &str| -> Vec<usize> {
+            check(&java, s, false)
+                .into_iter()
+                .filter(|x| x.rule == "code.command-injection")
+                .map(|x| x.line)
+                .collect()
+        };
+
+        // Multiple calls on one local Runtime each report at their own exec line.
+        assert_eq!(
+            cmdi_lines("Runtime r = Runtime.getRuntime();\nr.exec(first);\nr.exec(second);"),
+            vec![2, 3]
+        );
+
+        // Ignore marker applies at the exec call line, not at the declaration line.
+        assert_eq!(
+            cmdi_lines(
+                "Runtime r = Runtime.getRuntime();\nint x = 1;\nr.exec(cmd); // safe-anything:ignore"
+            ),
+            Vec::<usize>::new()
+        );
+        assert_eq!(
+            cmdi_lines(
+                "Runtime r = Runtime.getRuntime(); // safe-anything:ignore\nint x = 1;\nr.exec(cmd);"
+            ),
+            vec![3]
+        );
+
+        // Local Runtime beyond 160 chars is still detected at the exec call line.
+        let filler = "int padding_variable = 1234567890;\n".repeat(8);
+        let distant = format!("Runtime r = Runtime.getRuntime();\n{filler}r.exec(cmd);");
+        assert_eq!(cmdi_lines(&distant), vec![10]);
+
+        // Sibling method scopes do not leak Runtime or shell-list bindings.
+        assert_eq!(
+            cmdi_lines(
+                "void a() {\n  Runtime r = Runtime.getRuntime();\n  r.exec(cmd);\n}\nvoid b(Db r) {\n  r.exec(query);\n}"
+            ),
+            vec![3]
+        );
+        assert_eq!(
+            cmdi_lines(
+                "void a() {\n  args.add(\"sh\");\n  args.add(\"-c\");\n}\nvoid b() {\n  args.add(\"grep\");\n  args.add(\"-c\");\n}"
+            ),
+            vec![3]
+        );
     }
 }
