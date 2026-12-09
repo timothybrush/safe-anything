@@ -10,7 +10,7 @@ fn failure(id: Value, code: i32, message: &str) -> Value {
 }
 
 /// The reply to one parsed message, or `None` for a notification.
-fn handle(msg: &Value) -> Option<Value> {
+fn handle(msg: &Value, offline: bool) -> Option<Value> {
     let Some(obj) = msg.as_object() else {
         return Some(failure(Value::Null, -32600, "invalid request"));
     };
@@ -48,9 +48,9 @@ fn handle(msg: &Value) -> Option<Value> {
             "instructions": "Use `scan` to check a folder for vulnerabilities, leaked secrets, risky mobile and cloud config, vulnerable dependencies and unsafe AI agent setups. Each finding has a file, a line, why it matters and how to fix it.",
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools() })),
+        "tools/list" => Ok(json!({ "tools": tools(offline) })),
         "tools/call" => match msg["params"]["name"].as_str() {
-            Some("scan" | "list_rules") => Ok(call(&msg["params"])),
+            Some("scan" | "list_rules") => Ok(call(&msg["params"], offline)),
             _ => Err(json!({
                 "code": -32602,
                 "message": format!(
@@ -67,7 +67,7 @@ fn handle(msg: &Value) -> Option<Value> {
     })
 }
 
-pub fn serve() -> std::io::Result<()> {
+pub fn serve(offline: bool) -> std::io::Result<()> {
     let mut stdin = std::io::stdin().lock();
     let mut stdout = std::io::stdout();
     let mut line = Vec::new();
@@ -79,7 +79,7 @@ pub fn serve() -> std::io::Result<()> {
         let reply = match std::str::from_utf8(&line) {
             Ok(text) if text.trim().is_empty() => continue,
             Ok(text) => match serde_json::from_str::<Value>(text) {
-                Ok(msg) => handle(&msg),
+                Ok(msg) => handle(&msg, offline),
                 Err(_) => Some(failure(Value::Null, -32700, "parse error")),
             },
             Err(_) => Some(failure(Value::Null, -32700, "parse error")),
@@ -91,8 +91,8 @@ pub fn serve() -> std::io::Result<()> {
     }
 }
 
-fn tools() -> Value {
-    json!([
+fn tools(offline: bool) -> Value {
+    let mut tools = json!([
         {
             "name": "scan",
             "description": "Scan a folder or file for security problems: code vulnerabilities (SQL/command injection, XSS, SSRF...), leaked secrets, mobile and cloud misconfiguration, dependencies with known CVEs (OSV.dev), and unsafe AI agent setups (MCP servers, hooks, skills, permissions). Returns JSON findings with file, line, severity, CWE and a fix.",
@@ -114,7 +114,19 @@ fn tools() -> Value {
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
         }
-    ])
+    ]);
+    if offline {
+        let scan = &mut tools[0];
+        if let Some(properties) = scan["inputSchema"]["properties"].as_object_mut() {
+            properties.remove("offline");
+        }
+        scan["description"] = json!(format!(
+            "{} This server was started with --offline: the dependency lookup on OSV.dev is always skipped.",
+            scan["description"].as_str().unwrap_or_default()
+        ));
+        scan["annotations"]["openWorldHint"] = json!(false);
+    }
+    tools
 }
 
 /// A boolean argument: absent is `false`, anything that is not a JSON boolean is refused.
@@ -127,14 +139,19 @@ fn flag(args: &Value, name: &str) -> Result<bool, String> {
     }
 }
 
-fn call(params: &Value) -> Value {
+fn call(params: &Value, server_offline: bool) -> Value {
     let args = &params["arguments"];
     let text = match params["name"].as_str() {
         Some("scan") => {
             let Some(path) = args["path"].as_str().filter(|p| !p.trim().is_empty()) else {
                 return error("`path` is required");
             };
-            let options = match (flag(args, "offline"), flag(args, "include_tests")) {
+            let offline = if server_offline {
+                Ok(true)
+            } else {
+                flag(args, "offline")
+            };
+            let options = match (offline, flag(args, "include_tests")) {
                 (Ok(offline), Ok(include_tests)) => {
                     let mut options = if offline {
                         Options::offline()
@@ -190,7 +207,7 @@ mod tests {
     use super::*;
 
     fn reply(msg: Value) -> Option<Value> {
-        handle(&msg)
+        handle(&msg, false)
     }
 
     #[test]
@@ -273,7 +290,10 @@ mod tests {
     #[test]
     fn a_blank_path_is_a_missing_path() {
         for path in ["", " "] {
-            let r = call(&json!({"name": "scan", "arguments": {"path": path, "offline": true}}));
+            let r = call(
+                &json!({"name": "scan", "arguments": {"path": path, "offline": true}}),
+                false,
+            );
             assert_eq!(r["isError"], true);
             assert_eq!(r["content"][0]["text"], "`path` is required");
         }
@@ -284,6 +304,7 @@ mod tests {
         for severity in [json!("critcal"), json!(3)] {
             let r = call(
                 &json!({"name": "scan", "arguments": {"path": ".", "offline": true, "severity": severity}}),
+                false,
             );
             assert_eq!(r["isError"], true);
             let text = r["content"][0]["text"].as_str().unwrap();
@@ -313,13 +334,19 @@ mod tests {
 
     #[test]
     fn errors_from_a_known_tool_stay_tool_results() {
-        let r = call(&json!({"name": "scan", "arguments": {"offline": true}}));
+        let r = call(
+            &json!({"name": "scan", "arguments": {"offline": true}}),
+            false,
+        );
         assert_eq!(r["isError"], true);
-        let r = call(&json!(
-            {"name": "scan", "arguments": {"path": ".", "offline": true, "severity": "critcal"}}
-        ));
+        let r = call(
+            &json!(
+                {"name": "scan", "arguments": {"path": ".", "offline": true, "severity": "critcal"}}
+            ),
+            false,
+        );
         assert_eq!(r["isError"], true);
-        let r = call(&json!({"name": "list_rules", "arguments": {}}));
+        let r = call(&json!({"name": "list_rules", "arguments": {}}), false);
         assert!(r.get("isError").is_none(), "{r}");
     }
 
@@ -332,7 +359,7 @@ mod tests {
         ] {
             let mut arguments = json!({"path": "."});
             arguments[argument] = value.clone();
-            let r = call(&json!({"name": "scan", "arguments": arguments}));
+            let r = call(&json!({"name": "scan", "arguments": arguments}), false);
             assert_eq!(r["isError"], true);
             let text = r["content"][0]["text"].as_str().unwrap();
             assert_eq!(
@@ -340,5 +367,45 @@ mod tests {
                 format!("`{argument}` must be true or false, got {value}")
             );
         }
+    }
+
+    #[test]
+    fn an_offline_server_leaves_offline_out_of_the_scan_schema() {
+        let online = tools(false);
+        assert!(online[0]["inputSchema"]["properties"]["offline"].is_object());
+        assert_eq!(online[0]["annotations"]["openWorldHint"], true);
+        let offline = tools(true);
+        assert_eq!(offline[0]["name"], "scan");
+        assert!(offline[0]["inputSchema"]["properties"]["offline"].is_null());
+        assert!(offline[0]["inputSchema"]["properties"]["path"].is_object());
+        assert_eq!(offline[0]["annotations"]["openWorldHint"], false);
+        let description = offline[0]["description"].as_str().unwrap();
+        assert!(description.contains("--offline"), "{description}");
+        assert_eq!(offline[1], online[1]);
+        let r = handle(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            true,
+        )
+        .unwrap();
+        assert_eq!(r["result"]["tools"], offline);
+    }
+
+    #[test]
+    fn an_offline_server_ignores_the_offline_argument() {
+        let dir =
+            std::env::temp_dir().join(format!("safe-anything-mcp-offline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for value in [json!(false), json!("no"), Value::Null] {
+            let mut arguments = json!({"path": dir.to_str().unwrap()});
+            if !value.is_null() {
+                arguments["offline"] = value.clone();
+            }
+            let r = call(&json!({"name": "scan", "arguments": arguments}), true);
+            assert!(r.get("isError").is_none(), "{value}: {r}");
+            let report: Value =
+                serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(report["dependency_check"]["status"], "skipped", "{value}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

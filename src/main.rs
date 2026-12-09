@@ -14,7 +14,8 @@ Examples:
   safe-anything . --sarif > results.sarif
   safe-anything . --write-baseline baseline.json
   safe-anything . --baseline baseline.json
-  safe-anything mcp    serve scan and list_rules to AI agents over MCP
+  safe-anything mcp              serve scan and list_rules to AI agents over MCP
+  safe-anything mcp --offline    the same, and no scan goes online for the dependency check
 
 To ignore a finding, put safe-anything:ignore in a comment on that line or the line above it
 (follow it with rule ids to silence only those), or list paths in .safe-anything-ignore.";
@@ -71,7 +72,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Serve `scan` and `list_rules` to AI agents over MCP (JSON-RPC on stdin and stdout)
-    Mcp,
+    Mcp {
+        /// Skip the dependency check (no network) in every scan, whatever the agent passes
+        #[arg(long)]
+        offline: bool,
+    },
 }
 
 /// The file `--write-baseline` writes and `--baseline` reads.
@@ -367,8 +372,8 @@ fn sarif_prefix(root: &Path) -> String {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if let Some(Command::Mcp) = cli.command {
-        return match safe_anything::mcp::serve() {
+    if let Some(Command::Mcp { offline }) = cli.command {
+        return match safe_anything::mcp::serve(offline) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -701,7 +706,9 @@ mod tests {
     #[test]
     fn mcp_is_a_subcommand_and_a_path_still_parses() {
         let cli = Cli::try_parse_from(["safe-anything", "mcp"]).unwrap();
-        assert!(matches!(cli.command, Some(Command::Mcp)));
+        assert!(matches!(cli.command, Some(Command::Mcp { offline: false })));
+        let cli = Cli::try_parse_from(["safe-anything", "mcp", "--offline"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Mcp { offline: true })));
         let cli = Cli::try_parse_from(["safe-anything", "./mcp", "--offline"]).unwrap();
         assert!(cli.command.is_none() && cli.path == Path::new("./mcp"));
         let cli = Cli::try_parse_from(["safe-anything"]).unwrap();

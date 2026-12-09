@@ -205,6 +205,36 @@ fn mcp_scan_offline_is_not_an_error() {
 }
 
 #[test]
+fn mcp_started_offline_never_checks_dependencies_online() {
+    let dir = lockfile_dir();
+    let scan = |id: u32, arguments: Value| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "scan", "arguments": arguments}})
+            .to_string()
+            .into_bytes()
+    };
+    let (replies, code) = mcp(
+        dead_proxy(&mut cmd()).args(["mcp", "--offline"]),
+        &[
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+                .to_string()
+                .into_bytes(),
+            scan(2, json!({"path": dir.path()})),
+            scan(3, json!({"path": dir.path(), "offline": false})),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(replies.len(), 3, "{replies:?}");
+    let schema = &replies[0]["result"]["tools"][0]["inputSchema"]["properties"];
+    assert!(schema["offline"].is_null(), "{schema}");
+    for reply in &replies[1..] {
+        assert!(reply["result"]["isError"].is_null(), "{reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        let report: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(report["dependency_check"]["status"], "skipped", "{text}");
+    }
+}
+
+#[test]
 fn mcp_severity_typo_is_an_error_like_the_cli() {
     let dir = Tmp::new();
     let (replies, _) = mcp(

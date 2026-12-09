@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- MCP: `safe-anything mcp --offline` starts the server offline. Every `scan` then skips the
+  dependency check whatever the call passes, `tools/list` leaves `offline` out of the `scan`
+  schema and says so in its description, and each report still shows the dependency check as
+  `skipped`. Thanks to @balerdis for the report (#307).
+- Code: Java now reports `code.xss-reflected` (a print, write or format on `response.getWriter()`,
+  or on a `PrintWriter` taken from it) and `code.path-traversal` (`new File`, `FileInputStream`,
+  `FileOutputStream`, `FileReader`, `FileWriter`, `RandomAccessFile`, `Paths.get`, `Path.of`)
+  when the value may come from the request in the same method: `getParameter`, headers, cookies,
+  the query string, or a parameter annotated `@RequestParam`, `@PathVariable`, `@QueryParam` and
+  the like. The value is followed through assignments, arrays, collections, builders, for-each
+  loops and helper methods in the same file. HTML encoders (ESAPI `encodeForHTML`, Spring
+  `HtmlUtils.htmlEscape`, OWASP Encoder `Encode.forHtml`, `StringEscapeUtils.escapeHtml4`) and
+  `FilenameUtils.getName` end the flow, and a value built only from literals is not reported.
+  Java `code.command-injection` now skips commands built only from literals and constants, and
+  reports `new ProcessBuilder(args)` and `pb.command(args)` when the same method sets up a shell
+  with `-c` or `/c`. On the OWASP Benchmark for Java (cf1a3e9) the rules find 246 of 246 XSS
+  cases, 133 of 133 path traversal cases and 126 of 126 command injection cases (was 0, 0 and
+  112), and also report 127 of 209, 113 of 135 and 111 of 125 of the safe ones. Those safe cases
+  differ from the real ones only by a branch on a constant, a list index, a map key that is read
+  after it was overwritten or a switch on a constant, which a pattern rule does not work out.
+  Thanks to @getActiveUniform for the report and the test kit (#317).
+
 - Code: `code.command-injection` for JVM languages now also flags `ProcessBuilder` and `.command(...)`
   shell invocations (`"sh"`/`"bash"`/`"cmd.exe"` with `"-c"`/`"/c"`, direct, list-wrapped, or built
   with `.add(...)`), multi-argument or variable-concatenated `Runtime.getRuntime().exec(...)`, and

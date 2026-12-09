@@ -1,3 +1,8 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 use super::{FileInfo, Rule};
 use crate::{Family, Severity};
 
@@ -360,6 +365,15 @@ pub static RULES: &[Rule] = &[
         "Escape output with htmlspecialchars($value, ENT_QUOTES, 'UTF-8')."
     ),
     rule!(
+        "code.xss-reflected",
+        Medium,
+        java,
+        r"\b[A-Za-z_$][\w$]*\s*\.\s*getWriter\s*\(\s*\)\s*\.\s*(?:print|println|printf|format|write|append)\s*\(|\b[a-z_$][\w$]*\s*\.\s*(?:print|println|printf|format|write|append)\s*\(",
+        None,
+        "Request input is printed into the page without escaping (reflected XSS).",
+        "Encode the value for HTML before writing it (OWASP Java Encoder Encode.forHtml, Spring HtmlUtils.htmlEscape), or render it through a template that escapes by default."
+    ),
+    rule!(
         "code.xss-raw-html",
         Medium,
         rb,
@@ -467,6 +481,15 @@ pub static RULES: &[Rule] = &[
             r#"|(?:(?:\bnew\s+)?ProcessBuilder|\.command)\s*\(\s*(?:(?:(?:java\.util\.)?Arrays\.asList|(?:java\.util\.)?List\.of|listOf)\s*\(\s*|new\s+String\s*\[\s*\]\s*\{\s*)?"(?:sh|bash|/bin/sh|/bin/bash|cmd|cmd\.exe)"\s*,\s*"(?:-c|/c|/C)""#,
             r#"|\b[a-z_]\w*\.add\s*\(\s*"(?:-c|/c|/C)"\s*\)"#,
         ),
+        None,
+        CMD_MSG,
+        CMD_FIX
+    ),
+    rule!(
+        "code.command-injection",
+        High,
+        java,
+        r"\bnew\s+(?:java\.lang\.)?ProcessBuilder\s*\(\s*[a-z_]\w*\s*\)|\.\s*command\s*\(\s*[a-z_]\w*\s*\)",
         None,
         CMD_MSG,
         CMD_FIX
@@ -763,6 +786,15 @@ pub static RULES: &[Rule] = &[
         High,
         py,
         r"\b(?:open|send_file|send_from_directory)\s*\(\s*request\.(?:args|form|values|GET|POST|files|json)",
+        None,
+        "A file path comes straight from the request, so ../ can reach any file on the server (path traversal).",
+        "Resolve the path against a fixed base directory and reject results outside it, or map ids to known files."
+    ),
+    rule!(
+        "code.path-traversal",
+        High,
+        java,
+        r"\bnew\s+(?:java\s*\.\s*io\s*\.\s*)?(?:File|FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile)\s*\(|\b(?:java\s*\.\s*nio\s*\.\s*file\s*\.\s*)?(?:Paths\s*\.\s*get|Path\s*\.\s*of)\s*\(",
         None,
         "A file path comes straight from the request, so ../ can reach any file on the server (path traversal).",
         "Resolve the path against a fixed base directory and reject results outside it, or map ids to known files."
@@ -1342,6 +1374,661 @@ pub(crate) fn keep_jvm_command_injection(
     true
 }
 
+static JAVA_METHOD_HEADER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?s)(?:^|([\w$]+|[>\]])\s+)([A-Za-z_$][\w$]*)\s*\(((?:[^()]|\([^()]*\))*)\)\s*(?:throws\s+[\w$.,\s]+?)?\s*$",
+    )
+    .expect("method header regex")
+});
+static JAVA_SOURCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\.\s*get(?:Parameter(?:Values|Map|Names)?|Headers?|HeaderNames|QueryString|Cookies|PathInfo|RequestURI|RequestURL|Parts?)\s*\(",
+    )
+    .expect("source regex")
+});
+static JAVA_REQUEST_TYPE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:(?:Http)?ServletRequest(?:Wrapper)?|MultipartHttpServletRequest|(?:Native)?WebRequest)\b",
+    )
+    .expect("request type regex")
+});
+static JAVA_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"([A-Za-z_$][\w$]*)\s*(?:\[[^\]\n]*\]\s*)*(?:[-+*/%&|^]|<<|>>>?)?=")
+        .expect("assign regex")
+});
+static JAVA_FOREACH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bfor\s*\(\s*(?:final\s+)?[\w$.<>\[\],?\s]+?\s+([A-Za-z_$][\w$]*)\s*:")
+        .expect("foreach regex")
+});
+static JAVA_MUTATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"([A-Za-z_$][\w$]*)\s*\.\s*(?:add|addAll|put|putAll|putIfAbsent|append|insert|set|push|offer|addFirst|addLast|addElement|setProperty)\s*\(",
+    )
+    .expect("mutate regex")
+});
+static JAVA_SANITIZER_XSS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:encodeFor(?:HTML|HTMLAttribute|JavaScript|XML|XMLAttribute|CSS)|htmlEscape\w*|escapeHtml\w*|escapeXml\w*|escapeEcmaScript|escapeJavaScript|for(?:Html|Xml|JavaScript)\w*|(?:Integer\s*\.\s*(?:parseInt|valueOf)|Long\s*\.\s*(?:parseLong|valueOf)|Boolean\s*\.\s*parseBoolean|UUID\s*\.\s*fromString))\s*\(",
+    )
+    .expect("xss sanitizer regex")
+});
+static JAVA_SANITIZER_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:FilenameUtils\s*\.\s*get(?:Name|BaseName)|Integer\s*\.\s*(?:parseInt|valueOf)|Long\s*\.\s*(?:parseLong|valueOf)|UUID\s*\.\s*fromString)\s*\(",
+    )
+    .expect("path sanitizer regex")
+});
+static JAVA_SANITIZER_CMD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:encodeForOS|Integer\s*\.\s*(?:parseInt|valueOf)|Long\s*\.\s*(?:parseLong|valueOf))\s*\(",
+    )
+    .expect("command sanitizer regex")
+});
+static JAVA_CMD_SINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:\bexec|\bProcessBuilder|\.\s*command)\s*\(").expect("command sink regex")
+});
+static JAVA_COMMAND_VAR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:new\s+(?:java\.lang\.)?ProcessBuilder|\.\s*command)\s*\(\s*([a-z_]\w*)\s*\)$")
+        .expect("command variable regex")
+});
+static JAVA_SHELL_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#""(?:sh|bash|/bin/sh|/bin/bash|cmd|cmd\.exe)""#).expect("shell name regex")
+});
+static JAVA_SHELL_FLAG_VALUE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"[=,{]\s*"(?:-c|/c|/C)""#).expect("shell flag value regex"));
+static JAVA_LIST_SHELL_FLAG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^([a-z_]\w*)\.add\s*\(\s*"(?:-c|/c|/C)"\s*\)$"#).expect("shell flag regex")
+});
+
+const JAVA_NOT_A_METHOD: &[&str] = &[
+    "if",
+    "for",
+    "while",
+    "switch",
+    "catch",
+    "synchronized",
+    "try",
+    "return",
+    "new",
+    "else",
+    "do",
+    "throw",
+    "case",
+    "assert",
+];
+const JAVA_REQUEST_ANNOTATIONS: &[&str] = &[
+    "RequestParam",
+    "PathVariable",
+    "RequestHeader",
+    "CookieValue",
+    "RequestBody",
+    "RequestPart",
+    "MatrixVariable",
+    "ModelAttribute",
+    "QueryParam",
+    "PathParam",
+    "FormParam",
+    "HeaderParam",
+    "CookieParam",
+    "MatrixParam",
+    "BeanParam",
+];
+const JAVA_WORDS: &[&str] = &[
+    "new",
+    "null",
+    "true",
+    "false",
+    "this",
+    "super",
+    "instanceof",
+    "int",
+    "long",
+    "short",
+    "byte",
+    "char",
+    "boolean",
+    "float",
+    "double",
+    "void",
+    "var",
+    "final",
+    "class",
+    "return",
+    "case",
+    "default",
+    "throw",
+    "throws",
+    "else",
+    "if",
+    "for",
+    "while",
+    "do",
+    "switch",
+    "try",
+    "catch",
+    "finally",
+    "break",
+    "continue",
+    "assert",
+];
+
+fn is_java_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+fn java_masked(src: &str) -> Option<String> {
+    let b = src.as_bytes();
+    let mut out = b.to_vec();
+    let blank = |out: &mut Vec<u8>, from: usize, to: usize| {
+        for c in &mut out[from..to] {
+            if *c != b'\n' {
+                *c = b' ';
+            }
+        }
+    };
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                let start = i;
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                blank(&mut out, start, i);
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                let start = i;
+                i += 2;
+                while i < b.len() && !(b[i] == b'*' && b.get(i + 1) == Some(&b'/')) {
+                    i += 1;
+                }
+                i = (i + 2).min(b.len());
+                blank(&mut out, start, i);
+            }
+            b'"' if b[i..].starts_with(b"\"\"\"") => {
+                i += 3;
+                let start = i;
+                while i < b.len() && !b[i..].starts_with(b"\"\"\"") {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i = i.min(b.len());
+                blank(&mut out, start, i);
+                i = (i + 3).min(b.len());
+            }
+            quote @ (b'"' | b'\'') => {
+                i += 1;
+                let start = i;
+                while i < b.len() && b[i] != quote && b[i] != b'\n' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i = i.min(b.len());
+                blank(&mut out, start, i);
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn java_close(code: &[u8], open: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, &c) in code.iter().enumerate().skip(open) {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => {}
+        }
+    }
+    code.len()
+}
+
+fn java_expr_end(code: &[u8], from: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, &c) in code.iter().enumerate().skip(from) {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                if depth == 0 {
+                    return i;
+                }
+                depth -= 1;
+            }
+            b';' if depth == 0 => return i,
+            _ => {}
+        }
+    }
+    code.len()
+}
+
+fn prev_non_space(code: &[u8], at: usize) -> Option<u8> {
+    code[..at]
+        .iter()
+        .rev()
+        .find(|c| !c.is_ascii_whitespace())
+        .copied()
+}
+
+fn next_non_space(code: &[u8], at: usize) -> Option<u8> {
+    code[at..]
+        .iter()
+        .find(|c| !c.is_ascii_whitespace())
+        .copied()
+}
+
+fn java_method_at(code: &str, open: usize) -> Option<(&str, (usize, usize))> {
+    let start = code[..open].rfind([';', '{', '}']).map_or(0, |p| p + 1);
+    let caps = JAVA_METHOD_HEADER.captures(&code[start..open])?;
+    let name = caps.get(2)?;
+    let before = caps.get(1).map_or("", |m| m.as_str());
+    if JAVA_NOT_A_METHOD.contains(&name.as_str()) || before == "new" {
+        return None;
+    }
+    let params = caps.get(3)?;
+    Some((
+        &code[start + name.start()..start + name.end()],
+        (start + params.start(), start + params.end()),
+    ))
+}
+
+fn java_enclosing_method(code: &str, at: usize) -> (Option<(usize, usize)>, (usize, usize)) {
+    let bytes = code.as_bytes();
+    let mut opens = Vec::new();
+    for (i, &c) in bytes[..at].iter().enumerate() {
+        match c {
+            b'{' => opens.push(i),
+            b'}' => {
+                opens.pop();
+            }
+            _ => {}
+        }
+    }
+    for &open in opens.iter().rev() {
+        if let Some((_, params)) = java_method_at(code, open) {
+            return (Some(params), (open + 1, java_close(bytes, open)));
+        }
+    }
+    (None, (0, code.len()))
+}
+
+fn java_clean_methods(code: &str, sanitizer: &'static Regex) -> HashSet<String> {
+    let bytes = code.as_bytes();
+    let reader = JavaReader {
+        code,
+        sanitizer,
+        clean_calls: None,
+    };
+    let mut clean: HashSet<&str> = HashSet::new();
+    let mut dirty: HashSet<&str> = HashSet::new();
+    for (open, _) in code.match_indices('{') {
+        let Some((name, params)) = java_method_at(code, open) else {
+            continue;
+        };
+        let body = (open + 1, java_close(bytes, open));
+        let flow = JavaFlow::build(&reader, Some(params), body, true, false);
+        let mut returns = 0;
+        let mut carries = false;
+        for (at, _) in code[body.0..body.1].match_indices("return") {
+            let at = body.0 + at;
+            let after = at + "return".len();
+            if (at > 0 && is_java_ident_byte(bytes[at - 1]))
+                || bytes.get(after).is_some_and(|&b| is_java_ident_byte(b))
+            {
+                continue;
+            }
+            returns += 1;
+            carries |= flow.carries_input(&reader, after, java_expr_end(bytes, after));
+        }
+        if returns > 0 && !carries {
+            clean.insert(name);
+        } else {
+            dirty.insert(name);
+        }
+    }
+    clean
+        .into_iter()
+        .filter(|name| !dirty.contains(name))
+        .map(str::to_string)
+        .collect()
+}
+
+struct JavaReader<'a> {
+    code: &'a str,
+    sanitizer: &'static Regex,
+    clean_calls: Option<&'a HashSet<String>>,
+}
+
+struct JavaFlow {
+    tainted: HashSet<String>,
+    requests: HashSet<String>,
+    known: HashSet<String>,
+    unknown_is_input: bool,
+}
+
+impl JavaFlow {
+    fn build(
+        reader: &JavaReader,
+        params: Option<(usize, usize)>,
+        scope: (usize, usize),
+        params_are_input: bool,
+        unknown_is_input: bool,
+    ) -> Self {
+        let code = reader.code;
+        let bytes = code.as_bytes();
+        let mut flow = Self {
+            tainted: HashSet::new(),
+            requests: HashSet::new(),
+            known: HashSet::new(),
+            unknown_is_input,
+        };
+        if let Some((from, to)) = params {
+            for param in java_split_params(&code[from..to]) {
+                let Some(name) = param
+                    .trim_end()
+                    .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+                    .next()
+                    .filter(|n| !n.is_empty())
+                else {
+                    continue;
+                };
+                flow.known.insert(name.to_string());
+                let annotated = param.split('@').skip(1).any(|a| {
+                    let a = a.trim_start();
+                    let end = a
+                        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+                        .unwrap_or(a.len());
+                    let last = a[..end].rsplit('.').next().unwrap_or("");
+                    JAVA_REQUEST_ANNOTATIONS.contains(&last)
+                });
+                if JAVA_REQUEST_TYPE.is_match(param) {
+                    flow.requests.insert(name.to_string());
+                } else if annotated || params_are_input {
+                    flow.tainted.insert(name.to_string());
+                }
+            }
+        }
+        let (from, to) = (scope.0.min(code.len()), scope.1.min(code.len()));
+        let body = &code[from..to];
+        let mut assigns: Vec<(&str, usize, usize)> = Vec::new();
+        for caps in JAVA_ASSIGN.captures_iter(body) {
+            let whole = caps.get(0).expect("whole match");
+            let target = caps.get(1).expect("target");
+            let start = from + target.start();
+            if start > 0 && is_java_ident_byte(bytes[start - 1]) {
+                continue;
+            }
+            let after = from + whole.end();
+            if bytes.get(after) == Some(&b'=') {
+                continue;
+            }
+            assigns.push((target.as_str(), after, java_expr_end(bytes, after)));
+            flow.known.insert(target.as_str().to_string());
+        }
+        for caps in JAVA_FOREACH.captures_iter(body) {
+            let var = caps.get(1).expect("loop variable");
+            let after = from + caps.get(0).expect("whole match").end();
+            assigns.push((var.as_str(), after, java_expr_end(bytes, after)));
+            flow.known.insert(var.as_str().to_string());
+        }
+        for caps in JAVA_MUTATE.captures_iter(body) {
+            let target = caps.get(1).expect("receiver");
+            let start = from + target.start();
+            if (start > 0 && is_java_ident_byte(bytes[start - 1]))
+                || prev_non_space(bytes, start) == Some(b'.')
+            {
+                continue;
+            }
+            let open = from + caps.get(0).expect("whole match").end() - 1;
+            assigns.push((target.as_str(), open + 1, java_close(bytes, open)));
+        }
+        for _ in 0..32 {
+            let mut changed = false;
+            for &(target, from, to) in &assigns {
+                if !flow.tainted.contains(target) && flow.carries_input(reader, from, to) {
+                    flow.tainted.insert(target.to_string());
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        flow
+    }
+
+    fn var_carries_input(&self, name: &str) -> bool {
+        self.tainted.contains(name)
+            || (self.unknown_is_input
+                && !self.known.contains(name)
+                && !JAVA_WORDS.contains(&name)
+                && name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_'))
+    }
+
+    fn carries_input(&self, reader: &JavaReader, from: usize, to: usize) -> bool {
+        let to = to.min(reader.code.len());
+        if from >= to {
+            return false;
+        }
+        let mut text = reader.code.as_bytes()[from..to].to_vec();
+        let found: Vec<(usize, usize)> = reader
+            .sanitizer
+            .find_iter(&reader.code[from..to])
+            .map(|m| (m.start(), m.end() - 1))
+            .collect();
+        for (start, open) in found {
+            let close = java_close(&text, open).min(text.len() - 1);
+            for c in &mut text[start..=close] {
+                *c = b' ';
+            }
+        }
+        if let Some(clean_calls) = reader.clean_calls.filter(|c| !c.is_empty()) {
+            let mut i = 0;
+            while i < text.len() {
+                if !(text[i].is_ascii_alphabetic() || text[i] == b'_' || text[i] == b'$')
+                    || (i > 0 && is_java_ident_byte(text[i - 1]))
+                {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < text.len() && is_java_ident_byte(text[i]) {
+                    i += 1;
+                }
+                let Ok(name) = std::str::from_utf8(&text[start..i]) else {
+                    continue;
+                };
+                if !clean_calls.contains(name) {
+                    continue;
+                }
+                let Some(open) = (i..text.len()).find(|&k| !text[k].is_ascii_whitespace()) else {
+                    continue;
+                };
+                if text[open] != b'(' {
+                    continue;
+                }
+                let own = match prev_non_space(&text, start) {
+                    Some(b'.') => {
+                        let dot = text[..start].iter().rposition(|&c| c == b'.').unwrap_or(0);
+                        let before = text[..dot].trim_ascii_end();
+                        before.ends_with(b")") || before.ends_with(b"this")
+                    }
+                    _ => true,
+                };
+                if own {
+                    let close = java_close(&text, open).min(text.len() - 1);
+                    for c in &mut text[start..=close] {
+                        *c = b' ';
+                    }
+                    i = close + 1;
+                }
+            }
+        }
+        let Ok(text) = std::str::from_utf8(&text) else {
+            return true;
+        };
+        if JAVA_SOURCE.is_match(text) {
+            return true;
+        }
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' || bytes[i] == b'$')
+                || (i > 0 && is_java_ident_byte(bytes[i - 1]))
+            {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < bytes.len() && is_java_ident_byte(bytes[i]) {
+                i += 1;
+            }
+            if prev_non_space(bytes, start) == Some(b'.') {
+                continue;
+            }
+            let name = &text[start..i];
+            let next = next_non_space(bytes, i);
+            if self.tainted.contains(name) {
+                return true;
+            }
+            if self.requests.contains(name) {
+                if next != Some(b'.') {
+                    return true;
+                }
+                let rest = text[i..].trim_start()[1..].trim_start();
+                if rest.starts_with("getInputStream") || rest.starts_with("getReader") {
+                    return true;
+                }
+                continue;
+            }
+            if next != Some(b'.') && next != Some(b'(') && self.var_carries_input(name) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+pub(crate) fn keep_java_input_flow(
+    file: &FileInfo,
+    src: &str,
+    start: usize,
+    matched: &str,
+    rule: &str,
+    cache: &mut JavaFile,
+) -> bool {
+    if !java(file) {
+        return true;
+    }
+    if rule == "code.xss-reflected" && !src.contains("getWriter") {
+        return false;
+    }
+    let (kind, sanitizer): (usize, &'static Regex) = match rule {
+        "code.xss-reflected" => (0, &JAVA_SANITIZER_XSS),
+        "code.path-traversal" => (1, &JAVA_SANITIZER_PATH),
+        "code.command-injection" => (2, &JAVA_SANITIZER_CMD),
+        _ => return true,
+    };
+    let Some(code) = cache
+        .masked
+        .get_or_insert_with(|| java_masked(src))
+        .as_deref()
+    else {
+        return true;
+    };
+    let bytes = code.as_bytes();
+    if kind == 0 && !matched.contains("getWriter") {
+        let receiver_end = matched
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+            .unwrap_or(matched.len());
+        if prev_non_space(bytes, start) == Some(b'.')
+            || !writer_of_response(code, &matched[..receiver_end])
+        {
+            return false;
+        }
+    }
+    let clean = cache.clean[kind].get_or_insert_with(|| java_clean_methods(code, sanitizer));
+    let reader = JavaReader {
+        code,
+        sanitizer,
+        clean_calls: Some(clean),
+    };
+    let (params, scope) = java_enclosing_method(code, start);
+    let flow = cache
+        .flows
+        .entry((kind, scope.0))
+        .or_insert_with(|| JavaFlow::build(&reader, params, scope, kind == 2, kind == 2));
+    if kind == 2 {
+        if let Some(caps) = JAVA_LIST_SHELL_FLAG.captures(matched.trim()) {
+            return flow.var_carries_input(caps.get(1).map_or("", |m| m.as_str()));
+        }
+        if let Some(caps) = JAVA_COMMAND_VAR.captures(matched.trim()) {
+            let method = &src[scope.0.min(src.len())..scope.1.min(src.len())];
+            return JAVA_SHELL_NAME.is_match(method)
+                && JAVA_SHELL_FLAG_VALUE.is_match(method)
+                && flow.var_carries_input(caps.get(1).map_or("", |m| m.as_str()));
+        }
+        let Some(sink) = JAVA_CMD_SINK.find(matched) else {
+            return true;
+        };
+        let open = start + sink.end() - 1;
+        return flow.carries_input(&reader, open + 1, java_close(bytes, open));
+    }
+    let open = start + matched.len() - 1;
+    flow.carries_input(&reader, open + 1, java_close(bytes, open))
+}
+
+#[derive(Default)]
+pub(crate) struct JavaFile {
+    masked: Option<Option<String>>,
+    clean: [Option<HashSet<String>>; 3],
+    flows: HashMap<(usize, usize), JavaFlow>,
+}
+
+fn java_split_params(params: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (i, c) in params.char_indices() {
+        match c {
+            '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(&params[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&params[start..]);
+    out
+}
+
+fn writer_of_response(code: &str, receiver: &str) -> bool {
+    let bytes = code.as_bytes();
+    code.match_indices(receiver).any(|(i, _)| {
+        let end = i + receiver.len();
+        if (i > 0 && is_java_ident_byte(bytes[i - 1]))
+            || bytes.get(end).is_some_and(|&b| is_java_ident_byte(b))
+        {
+            return false;
+        }
+        let rest = code[end..].trim_start();
+        let Some(rhs) = rest.strip_prefix('=') else {
+            return false;
+        };
+        if rhs.starts_with('=') {
+            return false;
+        }
+        let stop = rhs.find(';').unwrap_or(rhs.len());
+        rhs[..stop].contains("getWriter")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use crate::rules::{FileInfo, check};
@@ -1897,6 +2584,197 @@ mod tests {
             r#"el.outerHTML += `<hr>`;"#,
         ] {
             assert!(!xss(s), "unexpected code.xss-inner-html for: {s}");
+        }
+    }
+
+    fn servlet(body: &str, extra: &str) -> String {
+        format!(
+            "public class T extends HttpServlet {{\n    @Override\n    public void doPost(HttpServletRequest request, HttpServletResponse response)\n            throws ServletException, IOException {{\n{body}\n    }}\n{extra}}}\n"
+        )
+    }
+
+    fn rule_lines(f: &FileInfo, src: &str, rule: &str) -> Vec<usize> {
+        check(f, src, false)
+            .into_iter()
+            .filter(|x| x.rule == rule)
+            .map(|x| x.line)
+            .collect()
+    }
+
+    #[test]
+    fn java_reflected_xss_needs_request_input_without_html_encoding() {
+        let java = FileInfo::new("web/EchoServlet.java");
+        let xss = |src: &str| !rule_lines(&java, src, "code.xss-reflected").is_empty();
+        for body in [
+            r#"String param = request.getParameter("q");
+response.getWriter().print(param);"#,
+            r#"String param = "";
+java.util.Enumeration<String> headers = request.getHeaders("Referer");
+if (headers != null && headers.hasMoreElements()) { param = headers.nextElement(); }
+param = java.net.URLDecoder.decode(param, "UTF-8");
+response.getWriter().format(java.util.Locale.US, param, obj);"#,
+            r#"String bar = request.getHeader("Referer");
+Object[] obj = {"a", bar};
+response.getWriter().format("Formatted like: %1$s and %2$s.", obj);"#,
+            r#"String param = request.getQueryString();
+java.io.PrintWriter out = response.getWriter();
+out.write(param.toCharArray(), 0, param.length());"#,
+            r#"javax.servlet.http.Cookie[] cookies = request.getCookies();
+String param = "none";
+for (javax.servlet.http.Cookie c : cookies) { param = c.getValue(); }
+StringBuilder sb = new StringBuilder();
+sb.append(param);
+response.getWriter().println("Hello " + sb.toString());"#,
+            r#"String param = request.getParameter("q");
+String bar = new Test().doSomething(request, param);
+response.getWriter().println(bar);"#,
+        ] {
+            let src = servlet(
+                body,
+                "    private class Test {\n        public String doSomething(HttpServletRequest request, String param) {\n            return param + \"!\";\n        }\n    }\n",
+            );
+            assert!(xss(&src), "expected code.xss-reflected for:\n{src}");
+        }
+        let spring = r#"@Controller
+class Hello {
+    @GetMapping("/hi")
+    void hi(@RequestParam("name") String name, HttpServletResponse response) throws IOException {
+        response.getWriter().write("<p>" + name + "</p>");
+    }
+}
+"#;
+        assert_eq!(rule_lines(&java, spring, "code.xss-reflected"), [5]);
+        for body in [
+            r#"response.getWriter().println("<p>Hello</p>");"#,
+            r#"String param = request.getParameter("q");
+response.getWriter().print(org.owasp.esapi.ESAPI.encoder().encodeForHTML(param));"#,
+            r#"String param = request.getParameter("q");
+String bar = org.springframework.web.util.HtmlUtils.htmlEscape(param);
+response.getWriter().print(bar);"#,
+            r#"String param = request.getParameter("q");
+response.getWriter().print(Encode.forHtml(param));"#,
+            r#"String param = request.getParameter("q");
+String bar = new Test().doSomething(request, param);
+response.getWriter().println(bar);"#,
+            r#"String param = request.getParameter("q");
+System.out.println(param);
+StringBuilder sb = new StringBuilder();
+sb.append(param);"#,
+            r#"String param = request.getParameter("q");
+String g = "barbarians_at_the_gate";
+String bar = thing.doSomething(g);
+response.getWriter().print(bar);"#,
+            r#"String param = request.getParameter("q");
+// response.getWriter().print(param);"#,
+        ] {
+            let src = servlet(
+                body,
+                "    private class Test {\n        public String doSomething(HttpServletRequest request, String param) {\n            String bar = org.springframework.web.util.HtmlUtils.htmlEscape(param);\n            return bar;\n        }\n    }\n",
+            );
+            assert!(!xss(&src), "unexpected code.xss-reflected for:\n{src}");
+        }
+        let helper = "class Out {\n    void show(java.io.PrintWriter out, String text) {\n        out.println(text);\n    }\n}\n";
+        assert!(!xss(helper), "a writer that is not a response's");
+    }
+
+    #[test]
+    fn java_path_traversal_needs_request_input() {
+        let java = FileInfo::new("web/FileServlet.java");
+        let path = |src: &str| rule_lines(&java, src, "code.path-traversal");
+        let src = servlet(
+            r#"String param = request.getParameter("file");
+String fileName = org.owasp.benchmark.helpers.Utils.TESTFILES_DIR + param;
+java.io.FileInputStream fis = new java.io.FileInputStream(new java.io.File(fileName));
+java.nio.file.Path p = java.nio.file.Paths.get(param);
+java.io.File target = new java.io.File(new java.io.File(BASE), param);"#,
+            "",
+        );
+        assert_eq!(path(&src), [7, 8, 9]);
+        let spring = "class Files {\n    @GetMapping(\"/f/{name}\")\n    byte[] get(@PathVariable String name) throws IOException {\n        return java.nio.file.Files.readAllBytes(Path.of(ROOT, name));\n    }\n}\n";
+        assert_eq!(path(spring), [4]);
+        for src in [
+            servlet(
+                r#"String param = request.getParameter("file");
+java.io.File config = new java.io.File(BASE_DIR, "config.yml");
+java.io.File named = new java.io.File(BASE_DIR, FilenameUtils.getName(param));"#,
+                "",
+            ),
+            "class Store {\n    java.io.File open(String dir, String name) {\n        return new java.io.File(dir, name);\n    }\n}\n".to_string(),
+            "class Store {\n    java.io.File home = new java.io.File(System.getProperty(\"user.home\"));\n}\n".to_string(),
+        ] {
+            assert!(path(&src).is_empty(), "unexpected code.path-traversal for:\n{src}");
+        }
+    }
+
+    #[test]
+    fn java_command_injection_skips_commands_built_only_from_constants() {
+        let java = FileInfo::new("web/CmdServlet.java");
+        let cmdi = |src: &str| !rule_lines(&java, src, "code.command-injection").is_empty();
+        for src in [
+            servlet(
+                r#"String param = request.getHeader("x");
+String a1 = "sh";
+String a2 = "-c";
+String[] args = {a1, a2, "echo " + param};
+ProcessBuilder pb = new ProcessBuilder(args);
+pb.start();"#,
+                "",
+            ),
+            servlet(
+                r#"String param = request.getHeader("x");
+java.util.List<String> argList = new java.util.ArrayList<String>();
+argList.add("sh");
+argList.add("-c");
+argList.add("echo " + param);
+ProcessBuilder pb = new ProcessBuilder();
+pb.command(argList);"#,
+                "",
+            ),
+            servlet(
+                r#"String param = request.getHeader("x");
+String[] argsEnv = {param};
+Runtime r = Runtime.getRuntime();
+Process p = r.exec(cmd, argsEnv);"#,
+                "",
+            ),
+            "class Ping {\n    void ping(String host) throws IOException {\n        Runtime.getRuntime().exec(\"ping \" + host);\n    }\n}\n".to_string(),
+        ] {
+            assert!(cmdi(&src), "expected code.command-injection for:\n{src}");
+        }
+        for src in [
+            servlet(
+                r#"String param = request.getHeader("x");
+String bar = doSomething(request, param);
+String cmd = org.owasp.benchmark.helpers.Utils.getOSCommandString("echo");
+String[] argsEnv = {bar};
+Runtime r = Runtime.getRuntime();
+Process p = r.exec(cmd, argsEnv);"#,
+                "    private static String doSomething(HttpServletRequest request, String param) {\n        String g = \"barbarians_at_the_gate\";\n        String bar = thing.doSomething(g);\n        return bar;\n    }\n",
+            ),
+            servlet(
+                r#"String param = request.getHeader("x");
+java.util.List<String> argList = new java.util.ArrayList<String>();
+argList.add("sh");
+argList.add("-c");
+argList.add("echo safe");
+ProcessBuilder pb = new ProcessBuilder();
+pb.command(argList);"#,
+                "",
+            ),
+            servlet(
+                r#"String param = request.getHeader("x");
+String[] args = {"git", "log", param};
+ProcessBuilder pb = new ProcessBuilder(args);"#,
+                "",
+            ),
+            servlet(
+                r#"String param = request.getHeader("x");
+String cmd = "ls " + org.owasp.esapi.ESAPI.encoder().encodeForOS(new UnixCodec(), param);
+Runtime.getRuntime().exec(cmd);"#,
+                "",
+            ),
+        ] {
+            assert!(!cmdi(&src), "unexpected code.command-injection for:\n{src}");
         }
     }
 

@@ -171,6 +171,10 @@ Tools: `scan` (path, offline, severity, include_tests) and `list_rules`. A `scan
 answers with `isError: true` and an `incomplete` list, not an empty result. The skill is in
 [skills/safe-anything](skills/safe-anything/SKILL.md).
 
+To keep every scan offline whatever the agent asks, start the server with `safe-anything mcp --offline`
+(`claude mcp add safe-anything -- safe-anything mcp --offline`): no package list leaves the machine,
+and `scan` no longer offers the `offline` argument.
+
 ## In CI
 
 ```yaml
