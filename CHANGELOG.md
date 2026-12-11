@@ -2,10 +2,19 @@
 
 ## Unreleased
 
+- Code: `code.jwt-none` now reports `"none"` anywhere in the `algorithms` list, like
+  `["HS256", "none"]`, not only when it comes first (#365).
 - MCP: `safe-anything mcp --offline` starts the server offline. Every `scan` then skips the
   dependency check whatever the call passes, `tools/list` leaves `offline` out of the `scan`
   schema and says so in its description, and each report still shows the dependency check as
   `skipped`. Thanks to @balerdis for the report (#307).
+- Config: `config.tf-open-ingress` now also reads the standalone
+  `aws_vpc_security_group_ingress_rule` resource, whose `cidr_ipv4` and `cidr_ipv6` take
+  one address as a plain string instead of a list: `0.0.0.0/0` and `::/0` are reported.
+  A narrower address stays quiet, and so does `aws_vpc_security_group_egress_rule`,
+  which is outbound only (#370). A comment inside the resource header no longer
+  hides the rule, and an open string that is only one operand of a conditional
+  expression no longer counts as an open rule.
 - Code: Java now reports `code.xss-reflected` (a print, write or format on `response.getWriter()`,
   or on a `PrintWriter` taken from it) and `code.path-traversal` (`new File`, `FileInputStream`,
   `FileOutputStream`, `FileReader`, `FileWriter`, `RandomAccessFile`, `Paths.get`, `Path.of`)
