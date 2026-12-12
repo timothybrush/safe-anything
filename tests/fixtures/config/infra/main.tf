@@ -91,3 +91,23 @@ resource "aws_security_group_rule" "all_out" {
   type        = "egress"
   cidr_blocks = ["0.0.0.0/0"]
 }
+resource "google_compute_firewall" "ssh" {
+  name          = "allow-ssh"
+  network       = "default"
+  source_ranges = ["0.0.0.0/0"]
+}
+resource "google_compute_firewall" "internal" {
+  name          = "allow-internal"
+  network       = "default"
+  source_ranges = ["10.0.0.0/8"]
+}
+resource "google_compute_firewall" "ipv6" {
+  name          = "allow-ipv6"
+  network       = "default"
+  source_ranges = ["10.0.0.0/8", "::/0"]
+}
+resource "google_compute_firewall" "commented" {
+  name    = "allow-off"
+  network = "default"
+  # source_ranges = ["0.0.0.0/0"]
+}
