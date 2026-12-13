@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+- MCP: `scan` refuses an explicit `null` for `offline` or `include_tests` instead of reading it as
+  `false`, so `offline: null` no longer turns the dependency lookup on. A server started with
+  `mcp --offline` still scans offline whatever the flag says (#392 by @Manoj7ar).
+- Config: `config.docker-root-user` now also reports `USER root` / `USER 0` lines with a trailing
+  `#` comment (e.g. `USER root # for apt`) (#465 by @x7).
+- Config: `config.gha-unpinned-action` now also checks composite actions (`action.yml` /
+  `action.yaml`) via `workflow_or_action`. `actions/*` tag refs and local `./path` actions stay
+  quiet (#419 by @x7).
+- Config: `config.docker-socket-mount` now also reports Compose flow-list short volumes such as
+  `volumes: ["/var/run/docker.sock:/var/run/docker.sock"]`, quoted or not. Other paths and
+  commented-out lines stay quiet (#431 by @x7).
+- Code: `code.insecure-cookie` in Java now also reports Spring `ResponseCookie` builder calls
+  `.httpOnly(false)` and `.secure(false)` alongside `setHttpOnly(false)` and `setSecure(false)`
+  (#468 by @x7).
+- Code: `code.debug-enabled` now also reports type-annotated `DEBUG: bool = True` in Django
+  `settings.py` files (`DEBUG: bool = False` stays quiet) (#467 by @x7).
+- SQL: `code.sql-plaintext-password` now also reports double-quoted `IDENTIFIED BY "..."` passwords
+  in MySQL/MariaDB migrations (#466 by @x7).
+- Code: `code.eval` now also reports Node.js `global.eval(...)` alongside `window.eval(...)` and
+  `globalThis.eval(...)` (#464 by @x7).
+- Code: `code.jwt-none` now matches `"none"` in `algorithms` lists case-insensitively (e.g.
+  `["HS256", "NONE"]`), while other algorithms stay quiet (#463 by @x7).
+- Secrets: `secret.google-api-key` and `secret.google-oauth-secret` now also report keys right
+  after an escaped newline, tab or carriage return in a quoted string, like `"key:\nAIza..."`,
+  keeping the `\n` out of the masked value (#462 by @x7).
+- Secrets: added `secret.azure-storage-key` (critical) to report Azure Storage account keys
+  (`AccountKey=` followed by 88 base64 characters ending in `==`) in connection strings, masking
+  the key in snippets. The public Azurite emulator key, `UseDevelopmentStorage=true`, and
+  shorter values stay quiet (#415 by @x7).
+- Mobile: `mobile.webview-file-access` now also scans `js`, `jsx`, `ts` and `tsx` files for React
+  Native WebView props (`allowFileAccessFromFileURLs={true}`, `allowUniversalAccessFromFileURLs={true}`,
+  and the bare JSX prop). `={false}` and plain variable assignments stay quiet (#436 by @x7).
+- Agent: `agent.bypass-permissions` now also reports Codex CLI's `--sandbox danger-full-access`,
+  `-s danger-full-access`, and `sandbox_mode=danger-full-access` (with or without quotes).
+  `--sandbox workspace-write` stays quiet (#443 by @x7).
 - Code: `code.tls-verify-off` now also reports .NET's `ServerCertificateCustomValidationCallback`
   set to a callback that returns `true`, and any use of
   `HttpClientHandler.DangerousAcceptAnyServerCertificateValidator`. A callback that checks the
@@ -23,6 +58,48 @@
 - Config: `config.weak-tls-version` now reports an Apache `SSLProtocol all` that names no version,
   written plain, as `+all` or quoted, since it turns TLS 1.0 and 1.1 on. `-all +TLSv1.2 +TLSv1.3`,
   `all -SSLv3 -TLSv1 -TLSv1.1` and a commented-out line stay quiet (#444 by @hemanthexe).
+- Code: `code.path-traversal` now also reads Ruby: `send_file`, `File.read`, `File.open`, `File.delete`,
+  `File.readlines`, `File.binread` and `IO.read` given `params[...]`, alone or interpolated into the
+  path. `File.basename(params[...])` under a fixed directory and fixed paths stay quiet (#485 by @cykaan).
+- Code: `code.path-traversal` now also reads Go: `os.Open`, `os.ReadFile`, `os.Remove` and the other
+  `os` file functions, `ioutil.ReadFile` and `http.ServeFile` given request input, alone, through
+  `filepath.Join` / `path.Join`, or after a fixed prefix. `filepath.Base(...)` and fixed paths stay
+  quiet (#484 by @cykaan).
+- Code: `code.path-traversal` now also reads PHP: `readfile`, `fopen`, `file`, `unlink`,
+  `file_put_contents`, `fpassthru`, `show_source` and `highlight_file` given request input, alone or
+  after a fixed directory, and `file_get_contents` after a fixed directory. `basename(...)` and fixed
+  paths stay quiet (#483 by @cykaan).
+- Code: `code.xss-reflected` now also reads Python: Django's `HttpResponse` and Flask's `make_response`
+  or `Response` with request input joined to a literal with `+` or put in an f-string. A value passed
+  through `escape(...)` stays quiet (#482 by @cykaan).
+- Code: `code.xss-reflected` now also reads Go: request input (`r.URL.Query().Get`, `r.FormValue`,
+  `r.PostFormValue`) written to the response with `fmt.Fprintf(w, ...)`, `io.WriteString(w, ...)` or
+  `w.Write([]byte(...))`. `html.EscapeString(...)` and a write to `os.Stderr` stay quiet (#481 by @cykaan).
+- Code: `code.xss-reflected` now also reads PHP request input joined into an `echo` or `print` with
+  `.` (`echo 'Hello, ' . $_GET['name']`) or interpolated into the double-quoted string it prints
+  (`echo "Results for $_GET[q]"`). A value passed through `htmlspecialchars` and a concatenation that
+  is not printed stay quiet (#480 by @cykaan).
+- Code: `code.jwt-none` now also reads jjwt in Java and Kotlin: `parseClaimsJwt`, `parsePlaintextJwt`,
+  `parseUnsecuredClaims` and `parseUnsecuredContent`, which accept a token with no signature.
+  `parseClaimsJws` and `parseSignedClaims` stay quiet (#479 by @cykaan).
+- Code: `code.jwt-none` now also reads Go's golang-jwt: `jwt.UnsafeAllowNoneSignatureType` and
+  `jwt.SigningMethodNone`. A key function that returns the real key stays quiet (#478 by @cykaan).
+- Code: `code.debug-enabled` now also reads PHP: `ini_set('display_errors', ...)` set to `1`, `'On'`,
+  `true`, `'stdout'` or `'stderr'`. `'0'`, a value read from the environment and `log_errors` stay
+  quiet (#477 by @cykaan).
+- Code: `code.weak-cipher` now also reads PHP: `openssl_encrypt` and `openssl_decrypt` with a DES, RC2
+  or RC4 method or any `-ecb` method, like `'des-ede3-cbc'` or `'aes-128-ecb'`. AES-GCM, AES-CBC and a
+  method held in a variable stay quiet. The function name is read in any case, the cipher may be a
+  named `cipher_algo:` argument, and a first argument with commas inside a call or a string is read
+  whole (#476 by @cykaan).
+- Code: `code.weak-cipher` now also reads C#: `DES.Create()`, `TripleDES.Create()`, `RC2.Create()`,
+  their `CryptoServiceProvider` classes, and `CipherMode.ECB`. `Aes.Create()` with `CipherMode.CBC`
+  and `AesGcm` stay quiet (#475 by @cykaan).
+- Code: `code.weak-cipher` now also reads Go: `des.NewCipher`, `des.NewTripleDESCipher` and
+  `rc4.NewCipher`. `aes.NewCipher` stays quiet (#474 by @cykaan).
+- Code: `code.xss-raw-html` now also reports ERB's `<%== @value %>`, which prints the value without
+  escaping just like `raw(@value)`, also as `<%== (@value) %>`. `<%= @value %>` and the same tag
+  written inside an ERB comment (`<%# ... %>`) stay quiet (#473 by @cykaan).
 - Code: `code.open-redirect` now also reads Rails: `redirect_to params[...]` (also
   `params.fetch(...)` and `params.require(...)`). `allow_other_host: false` (also on a later line of
   the call, but not in a comment or a string), a route helper like

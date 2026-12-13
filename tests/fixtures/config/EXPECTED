@@ -1,4 +1,5 @@
 .github/actions/greet/action.yml:5 config.gha-script-injection
+.github/actions/greet/action.yml:13 config.gha-unpinned-action
 .github/workflows/ci.yml:10 config.gha-script-injection
 .github/workflows/ci.yml:15 config.gha-script-injection
 .github/workflows/ci.yml:26 config.gha-script-injection
@@ -49,6 +50,7 @@ install.ps1:4 config.remote-script
 install.ps1:5 config.remote-script
 install.ps1:6 config.remote-script
 Dockerfile:8 config.docker-root-user
+Dockerfile:16 config.docker-root-user
 docker-compose.yml:3 config.privileged-container
 docker-compose.yml:17 config.k8s-host-access
 docker-compose.yml:20 config.k8s-host-access
@@ -154,4 +156,5 @@ install.ps1:10 config.remote-script
 docker-compose.yml:6 config.docker-socket-mount
 docker-compose.yml:11 config.docker-socket-mount
 docker-compose.yml:13 config.docker-socket-mount
+docker-compose.yml:47 config.docker-socket-mount
 k8s/deploy.yaml:10 config.docker-socket-mount
