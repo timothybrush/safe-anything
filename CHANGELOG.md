@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+- Code: `code.tls-verify-off` now also reports .NET's `ServerCertificateCustomValidationCallback`
+  set to a callback that returns `true`, and any use of
+  `HttpClientHandler.DangerousAcceptAnyServerCertificateValidator`. A callback that checks the
+  `SslPolicyErrors` stays quiet (#409 by @emreocell).
+- Code: `code.path-traversal` now also reports a request value inside a `path.join(...)` or
+  `path.resolve(...)` that is the first argument of `sendFile`, `readFile` and the others, like
+  `res.sendFile(path.join(__dirname, req.query.name))`. The `root:` option, a join of fixed parts and
+  a value passed through `path.basename()` stay quiet (#412 by @emreocell).
+- Code: `code.unsafe-deserialization` now also reports Python's `dill.load(s)`, `cloudpickle.load(s)`,
+  `jsonpickle.decode` and `pickle.Unpickler(...)`, which run code from the data like `pickle.load`.
+  `dill.dumps`, `jsonpickle.encode` and `json.loads` stay quiet (#433 by @emreocell).
+- Code: `code.weak-hash` now reads the algorithm name in `createHash(...)` and
+  `MessageDigest.getInstance(...)` in any case, and takes `sha-1` too, like `createHash("MD5")`,
+  `createHash("sha-1")` and `MessageDigest.getInstance("md5")`. `createHash("sha256")` and
+  `MessageDigest.getInstance("SHA-256")` stay quiet (#411 by @emreocell).
+- Code: `code.weak-cipher` now also reports Java's `Cipher.getInstance("AES")`, which is
+  `AES/ECB/PKCS5Padding` by default, and Python `cryptography`'s `modes.ECB()`.
+  `Cipher.getInstance("AES/GCM/NoPadding")` and `modes.GCM(iv)` stay quiet (#410 by @emreocell).
+- Config: `config.weak-tls-version` now reports an Apache `SSLProtocol all` that names no version,
+  written plain, as `+all` or quoted, since it turns TLS 1.0 and 1.1 on. `-all +TLSv1.2 +TLSv1.3`,
+  `all -SSLv3 -TLSv1 -TLSv1.1` and a commented-out line stay quiet (#444 by @hemanthexe).
+- Code: `code.open-redirect` now also reads Rails: `redirect_to params[...]` (also
+  `params.fetch(...)` and `params.require(...)`). `allow_other_host: false` (also on a later line of
+  the call, but not in a comment or a string), a route helper like
+  `post_path(params[:id])` and a fixed path stay quiet (#472 by @cykaan).
+- Code: `code.open-redirect` now also reads Java and Kotlin: `response.sendRedirect(request.getParameter(...))`
+  and a Spring view name `"redirect:" + request.getParameter(...)`, also through fields or getters
+  (`this.request`, `ctx.getRequest()`). A fixed path, `request.getContextPath() + "/home"` and the
+  same text inside a Java string or comment stay quiet (#471 by @cykaan).
+- Code: `code.open-redirect` now also reads Go: `http.Redirect(w, r, url, code)` with the url from
+  `r.URL.Query().Get(...)`, `r.FormValue(...)` or `r.PostFormValue(...)`, and Gin's and Echo's
+  `c.Redirect(code, c.Query(...))`. The writer and request may be struct fields (`h.writer`,
+  `h.req`). A fixed path and `r.URL.Path` stay quiet (#470 by @cykaan).
+- Code: `code.open-redirect` now also reads PHP: a `header('Location: ' . $_GET[...])` call, with
+  `$_GET`, `$_POST`, `$_REQUEST` or `$_COOKIE` joined right after `Location:` or interpolated into it.
+  A fixed path and a value after a fixed host stay quiet (#469 by @cykaan).
 - SQL: `code.sql-plaintext-password` now also reports `IDENTIFIED WITH <plugin> BY '...'`, with the plugin
   name quoted or not, like `caching_sha2_password` or `mysql_native_password`. `IDENTIFIED WITH auth_socket`
   and `AS '...'` LDAP names stay quiet (#445 by @jay23606).
