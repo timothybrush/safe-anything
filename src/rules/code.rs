@@ -1000,7 +1000,7 @@ pub static RULES: &[Rule] = &[
         "code.open-redirect",
         Medium,
         js,
-        r"\b(?:res|response|reply)\.redirect\s*\(\s*(?:\d{3}\s*,\s*)?req\.(?:query|params|body)",
+        r"\b(?:res|response|reply)\.redirect\s*\(\s*(?:\d{3}\s*,\s*)?(?:req|request)\.(?:query|params|body)|\bctx\.redirect\s*\(\s*ctx\.(?:query|request\.(?:query|body))\b",
         None,
         "The redirect target is taken from the request, so a crafted link can send users to any site from your domain (open redirect).",
         "Redirect only to a fixed path or a URL on an allow list; never pass request input straight to redirect."
@@ -1523,7 +1523,7 @@ pub static RULES: &[Rule] = &[
         "code.unsafe-deserialization",
         High,
         jvm,
-        r"\bnew\s+ObjectInputStream\s*\(|\bXMLDecoder\s*\(",
+        r"\bnew\s+ObjectInputStream\s*\(|\bXMLDecoder\s*\(|\.\s*enableDefaultTyping\s*\(|\bLaissezFaireSubTypeValidator\s*\.\s*instance\b",
         None,
         DESER_MSG,
         DESER_FIX
