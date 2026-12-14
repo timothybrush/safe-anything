@@ -15,3 +15,6 @@ let client = reqwest::Client::builder().danger_accept_invalid_certs(false).build
 let digest = md5::compute(data);
 let mut hasher = Sha1::new();
 let safe = Sha256::digest(data);
+validation.insecure_disable_signature_validation();
+let unchecked = jsonwebtoken::dangerous_insecure_decode::<Claims>(token);
+let checked = decode::<Claims>(token, &key, &Validation::new(Algorithm::HS256));

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Code: `code.debug-enabled` now also reports the Werkzeug debugger turned on with
+  `run_simple(..., use_debugger=True)` or `DebuggedApplication(app, evalex=True)` (#584 by @Moaz-Khur).
+- Code: `code.xss-raw-html` now has a Razor entry: `Html.Raw(...)` with anything but a string literal
+  in `.cshtml` and `.razor` views (#573 by @Moaz-Khur).
+- Code: `code.jwt-none` now has a Rust entry: jsonwebtoken's `insecure_disable_signature_validation()`
+  and `dangerous_insecure_decode` (#575 by @Moaz-Khur).
+- Code: `code.ssrf` now also reports a PHP request value set as cURL's `CURLOPT_URL`, through
+  `curl_setopt` or `curl_setopt_array` (#572 by @Moaz-Khur).
+- Code: `code.sql-grant-all` now also reports SQL Server logins added to the `sysadmin` server
+  role, through `ALTER SERVER ROLE sysadmin ADD MEMBER` or `sp_addsrvrolemember`, which grants
+  every privilege on the server. Other server roles and `DROP MEMBER` stay quiet (#601 by @jay23606).
+- Code: `code.weak-cipher` now also reports crypto-js `CryptoJS.DES`, `CryptoJS.TripleDES`,
+  `CryptoJS.RC4` and `CryptoJS.mode.ECB` (#588 by @Moaz-Khur).
+- Code: `code.unsafe-deserialization` now also reports `pandas.read_pickle`, `joblib.load`, and
+  `numpy.load` with `allow_pickle=True`, which all read pickle data (#578 by @Moaz-Khur).
+- Code: `code.unsafe-deserialization` now also reports Ruby's `Psych.load` and `Psych.unsafe_load`,
+  the same calls as `YAML.load` and `YAML.unsafe_load` (#571 by @Moaz-Khur).
+- Code: `code.unsafe-deserialization` now also reports C#'s `SoapFormatter`, `LosFormatter` and
+  `ObjectStateFormatter`, like `BinaryFormatter` (#569 by @Moaz-Khur).
+- Code: `code.weak-hash` now also reports Java's Apache Commons Codec `DigestUtils.md5`, `md5Hex`,
+  `sha1` and `sha1Hex`, and Guava's `Hashing.md5()` and `Hashing.sha1()` (#567 by @Moaz-Khur).
+- Code: `code.insecure-random` now also reports a secret-like name set from Python's
+  `random.randbytes(...)`, which uses the same predictable generator as `random.choice` (#576 by @Moaz-Khur).
+- Mobile: `mobile.android-cleartext` now also reads Expo's `app.json`, `app.config.js` and
+  `app.config.ts`, and reports `usesCleartextTraffic` (quoted key or not) set to `true`, as the
+  `expo-build-properties` plugin writes it into the manifest. `false` stays quiet (#600 by @kanalia7355).
 - Config: `config.tf-public-bucket` now also reports a Google Cloud Storage bucket opened to
   `allUsers` or `allAuthenticatedUsers` through `google_storage_bucket_iam_member` or
   `google_storage_bucket_iam_binding`. The same member on another resource, such as a public

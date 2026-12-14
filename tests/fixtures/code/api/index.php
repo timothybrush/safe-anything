@@ -25,3 +25,6 @@ curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
 $ctx = stream_context_create(['ssl' => ['verify_peer' => true]]);
 $client = new GuzzleHttp\Client(['verify' => '/etc/ssl/private-ca.pem']);
 $o2 = unserialize(base64_decode($_COOKIE["state"]));
+curl_setopt($ch, CURLOPT_URL, $_GET['url']);
+curl_setopt_array($ch, [CURLOPT_URL => $_POST['url'], CURLOPT_RETURNTRANSFER => true]);
+curl_setopt($ch, CURLOPT_URL, "https://api.example.com/v1/items");

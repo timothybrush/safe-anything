@@ -15,3 +15,5 @@ var md5c = MD5.Create ();
 var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator };
 handler.ServerCertificateCustomValidationCallback = (msg, cert, chain, errors) => true;
 handler.ServerCertificateCustomValidationCallback = (msg, cert, chain, errors) => errors == SslPolicyErrors.None;
+var los = new LosFormatter();
+var order = JsonSerializer.Deserialize<Order>(s);

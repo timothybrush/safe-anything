@@ -25,3 +25,7 @@ HttpClients.custom().setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE).build
 HttpClients.custom().setSSLHostnameVerifier(new NoopHostnameVerifier()).build();
 SSLSocketFactory f = new SSLSocketFactory(ctx, SSLSocketFactory.ALLOW_ALL_HOSTNAME_VERIFIER);
 HttpClients.custom().setSSLHostnameVerifier(new DefaultHostnameVerifier()).build();
+String h = DigestUtils.md5Hex(password);
+HashCode g = Hashing.sha1().hashString(name, UTF_8);
+String s = DigestUtils.sha256Hex(password);
+HashCode t = Hashing.sha256().hashString(name, UTF_8);

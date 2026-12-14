@@ -430,6 +430,17 @@ pub static RULES: &[Rule] = &[
         "A value is marked as safe HTML, so Rails will not escape it (XSS if it holds user input).",
         "Let Rails escape it, or sanitize it with the sanitize helper."
     ),
+    // Razor (`.cshtml`, `.razor`): `Html.Raw` writes its argument without HTML encoding.
+    // A string literal (`Html.Raw("&nbsp;")`, also `@"..."`) is fixed markup and stays quiet.
+    rule!(
+        "code.xss-raw-html",
+        Medium,
+        cs,
+        r#"\bHtml\.Raw\s*\(\s*(?:[^"'\s)@]|@[^"])"#,
+        None,
+        "A value is written with Html.Raw, so Razor will not encode it (XSS if it holds user input).",
+        "Let Razor encode it (`@Model.Value`), or sanitize the HTML with an allow-list sanitizer first."
+    ),
     rule!(
         "code.eval",
         High,
@@ -980,7 +991,7 @@ pub static RULES: &[Rule] = &[
         "code.ssrf",
         High,
         php,
-        r"\b(?:file_get_contents|curl_init|fopen)\s*\(\s*\$_(?:GET|POST|REQUEST)\b",
+        r"\b(?:file_get_contents|curl_init|fopen)\s*\(\s*\$_(?:GET|POST|REQUEST)\b|\bCURLOPT_URL\s*(?:,|=>)\s*\$_(?:GET|POST|REQUEST)\b",
         None,
         "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
         "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
@@ -1086,7 +1097,7 @@ pub static RULES: &[Rule] = &[
         "code.weak-hash",
         Low,
         code,
-        r#"createHash\(\s*['"](?i:md5|sha-?1)['"]|hashlib\.(?:md5|sha1)\(|hashlib\.new\s*\(\s*['"](?i:md5|sha1)['"]|\b(?:md5|sha1)\.New\(\)|MessageDigest\.getInstance\(\s*"(?i:md5|sha-?1)"|\b(?:md5|sha1)\s*\(\s*\$\w*(?:pass|pwd)|\b(?:md5|sha1)\.Sum\s*\(|\b(?:MD5|SHA1)(?:CryptoServiceProvider|Managed)?\.Create\s*\(|new\s+(?:[\w.]+\.)?(?:MD5|SHA1)(?:CryptoServiceProvider|Managed)\s*\(|\bDigest::(?:MD5|SHA1)\b"#,
+        r#"createHash\(\s*['"](?i:md5|sha-?1)['"]|hashlib\.(?:md5|sha1)\(|hashlib\.new\s*\(\s*['"](?i:md5|sha1)['"]|\b(?:md5|sha1)\.New\(\)|MessageDigest\.getInstance\(\s*"(?i:md5|sha-?1)"|\bDigestUtils\.(?:md5|sha1)(?:Hex)?\s*\(|\bHashing\.(?:md5|sha1)\s*\(\s*\)|\b(?:md5|sha1)\s*\(\s*\$\w*(?:pass|pwd)|\b(?:md5|sha1)\.Sum\s*\(|\b(?:MD5|SHA1)(?:CryptoServiceProvider|Managed)?\.Create\s*\(|new\s+(?:[\w.]+\.)?(?:MD5|SHA1)(?:CryptoServiceProvider|Managed)\s*\(|\bDigest::(?:MD5|SHA1)\b"#,
         Some(r"usedforsecurity\s*=\s*False\b"),
         "MD5 and SHA-1 are broken for security use (collisions; too fast for passwords).",
         "Use SHA-256 or better for integrity, and bcrypt, scrypt or Argon2 for passwords. Ignore if this is a non-security checksum."
@@ -1106,7 +1117,7 @@ pub static RULES: &[Rule] = &[
         "code.weak-cipher",
         Medium,
         code,
-        r#"Cipher\.getInstance\(\s*"(?:DES|RC4|DESede|AES"|[^"]*/ECB/)|\b(?:DES|DES3|ARC2|ARC4|Blowfish)\.new\(|\balgorithms\.(?:TripleDES|ARC4|Blowfish)\s*\(|\bMODE_ECB\b|\bmodes\.ECB\s*\(|createCipheriv\(\s*['"](?:des|rc4|aes-\d+-ecb)"#,
+        r#"Cipher\.getInstance\(\s*"(?:DES|RC4|DESede|AES"|[^"]*/ECB/)|\b(?:DES|DES3|ARC2|ARC4|Blowfish)\.new\(|\balgorithms\.(?:TripleDES|ARC4|Blowfish)\s*\(|\bMODE_ECB\b|\bmodes\.ECB\s*\(|createCipheriv\(\s*['"](?:des|rc4|aes-\d+-ecb)|\bCryptoJS\.(?:DES|TripleDES|RC4)\.|\bCryptoJS\.mode\.ECB\b"#,
         None,
         "A weak cipher or ECB mode is used; ECB leaks patterns and DES/RC4 are broken.",
         "Use AES-GCM or ChaCha20-Poly1305 with a random nonce."
@@ -1238,6 +1249,17 @@ pub static RULES: &[Rule] = &[
         "JWT signatures are not checked, so anyone can forge a token.",
         "Pass `true` as the verify argument to `JWT.decode` with the right key and a fixed algorithm."
     ),
+    // jsonwebtoken (Rust): turning the signature check off on a `Validation`, or the
+    // old `dangerous_insecure_decode` helpers, accept a token nobody signed.
+    rule!(
+        "code.jwt-none",
+        High,
+        rust,
+        r"\.\s*insecure_disable_signature_validation\s*\(|\bdangerous_insecure_decode(?:_with_validation)?\b",
+        None,
+        "JWT signatures are not checked, so anyone can forge a token.",
+        "Decode with the real key and `Validation::new` for the algorithm you sign with, and keep the signature check on."
+    ),
     rule!(
         "code.cors-wildcard",
         Low,
@@ -1298,7 +1320,7 @@ pub static RULES: &[Rule] = &[
         "code.insecure-random",
         Medium,
         js_py,
-        r"(?:(?:\b|_)(?i:token|secret|password|nonce|salt|session|otp|api_?key)|[a-z](?:Token|Secret|Password|Nonce|Salt|Session|Otp|Key))\w*\s*[:=][^\n]*(?:Math\.random\(\)|random\.(?:random|randint|choice|choices|sample|randrange|getrandbits)\s*\()",
+        r"(?:(?:\b|_)(?i:token|secret|password|nonce|salt|session|otp|api_?key)|[a-z](?:Token|Secret|Password|Nonce|Salt|Session|Otp|Key))\w*\s*[:=][^\n]*(?:Math\.random\(\)|random\.(?:random|randint|choice|choices|sample|randrange|getrandbits|randbytes)\s*\()",
         Some(
             r"^\w*?(?:_(?i:count|len|length|size|timeout|delay|ttl|interval|retries|attempts|limit|index|idx|expiry|expires|lifetime|duration|seconds|secs|minutes|hours|days)|[a-z](?:Count|Len|Length|Size|Timeout|Delay|Ttl|TTL|Interval|Retries|Attempts|Limit|Index|Idx|Expiry|Expires|Lifetime|Duration|Seconds|Secs|Minutes|Hours|Days))\s*[:=]"
         ),
@@ -1362,7 +1384,7 @@ pub static RULES: &[Rule] = &[
         "code.debug-enabled",
         Medium,
         py,
-        r"\.run\([^)]*\bdebug\s*=\s*True",
+        r"\.run\([^)]*\bdebug\s*=\s*True|\brun_simple\s*\([^)]*\buse_debugger\s*=\s*True\b|\bDebuggedApplication\s*\((?:[^)]*\bevalex\s*=\s*True\b|[^,()]*,\s*True\b)",
         None,
         "The app runs in debug mode; the debugger can run code and leaks internals.",
         "Turn debug off outside local development (read it from the environment)."
@@ -1462,7 +1484,7 @@ pub static RULES: &[Rule] = &[
         "code.unsafe-deserialization",
         High,
         py,
-        r"\b(?:pickle|dill|cloudpickle)\.loads?\s*\(|\bpickle\.Unpickler\s*\(|\bjsonpickle\.decode\s*\(|\byaml\.unsafe_load\s*\(|\bmarshal\.loads?\s*\(",
+        r"\b(?:pickle|dill|cloudpickle)\.loads?\s*\(|\bpickle\.Unpickler\s*\(|\bjsonpickle\.decode\s*\(|\byaml\.unsafe_load\s*\(|\bmarshal\.loads?\s*\(|\b(?:pd|pandas)\.read_pickle\s*\(|\bjoblib\.load\s*\(|\b(?:np|numpy)\.load\s*\([^)\n]*\ballow_pickle\s*=\s*True\b",
         None,
         DESER_MSG,
         DESER_FIX
@@ -1519,7 +1541,7 @@ pub static RULES: &[Rule] = &[
         "code.unsafe-deserialization",
         High,
         rb,
-        r"\bMarshal\.load\s*\(|\bMarshal\.restore\s*\(|\bYAML\.load\s*\(|\bYAML\.unsafe_load\s*\(",
+        r"\bMarshal\.load\s*\(|\bMarshal\.restore\s*\(|\b(?:YAML|Psych)\.load\s*\(|\b(?:YAML|Psych)\.unsafe_load\s*\(",
         // No safe_load exception: the pattern never matches YAML.safe_load,
         // so keeping it here only let a safe call on the same line hide an
         // unsafe one. permitted_classes stays: YAML.load with an allow list
@@ -1532,7 +1554,7 @@ pub static RULES: &[Rule] = &[
         "code.unsafe-deserialization",
         High,
         cs,
-        r"\bBinaryFormatter\b|\bNetDataContractSerializer\b|TypeNameHandling\.(?:All|Auto|Objects)",
+        r"\b(?:Binary|Soap|Los|ObjectState)Formatter\b|\bNetDataContractSerializer\b|TypeNameHandling\.(?:All|Auto|Objects)",
         None,
         DESER_MSG,
         DESER_FIX
@@ -1550,7 +1572,7 @@ pub static RULES: &[Rule] = &[
         "code.sql-grant-all",
         Medium,
         sql,
-        r"(?i)\bGRANT\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+\*\.\*|\b(?:CREATE|ALTER)\s+(?:USER|ROLE)\b[^;]*\bSUPERUSER\b",
+        r"(?i)\bGRANT\s+ALL(?:\s+PRIVILEGES)?\s+ON\s+\*\.\*|\b(?:CREATE|ALTER)\s+(?:USER|ROLE)\b[^;]*\bSUPERUSER\b|\bALTER\s+SERVER\s+ROLE\s+\[?sysadmin\]?\s+ADD\s+MEMBER\b|\bsp_addsrvrolemember\b[^;]*(?:,\s*|@rolename\s*=\s*)[\[']?sysadmin\b",
         None,
         "A database user gets every privilege on every database.",
         "Grant only the privileges the app needs on its own database."

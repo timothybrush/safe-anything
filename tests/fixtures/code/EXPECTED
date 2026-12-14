@@ -22,6 +22,8 @@ api/UserRepo.java:26 code.tls-verify-off
 api/UserRepo.java:14 code.command-injection
 api/UserRepo.java:16 code.command-injection
 api/UserRepo.java:18 code.weak-cipher
+api/UserRepo.java:28 code.weak-hash
+api/UserRepo.java:29 code.weak-hash
 api/Users.cs:1 code.sql-injection
 api/Users.cs:2 code.sql-injection
 api/Users.cs:3 code.unsafe-deserialization
@@ -100,6 +102,9 @@ api/views.py:7 code.command-injection
 api/views.py:9 code.unsafe-deserialization
 db/migrate.sql:1 code.sql-grant-all
 db/migrate.sql:10 code.sql-grant-all
+db/migrate.sql:12 code.sql-grant-all
+db/migrate.sql:13 code.sql-grant-all
+db/migrate.sql:16 code.sql-grant-all
 db/migrate.sql:2 code.sql-plaintext-password
 db/migrate.sql:4 code.sql-plaintext-password
 db/migrate.sql:6 code.sql-plaintext-password
@@ -152,6 +157,7 @@ api/random_tokens.py:7 code.insecure-random
 api/random_tokens.py:8 code.insecure-random
 api/random_tokens.py:9 code.insecure-random
 api/random_tokens.py:14 code.insecure-random
+api/random_tokens.py:16 code.insecure-random
 api/redirect_frameworks.py:2 code.open-redirect
 api/redirect_frameworks.py:5 code.open-redirect
 api/redirect_frameworks.py:8 code.open-redirect
@@ -252,6 +258,8 @@ api/main.rs:12 code.tls-verify-off
 api/main.rs:13 code.tls-verify-off
 api/main.rs:15 code.weak-hash
 api/main.rs:16 code.weak-hash
+api/main.rs:18 code.jwt-none
+api/main.rs:19 code.jwt-none
 api/tls.rb:1 code.tls-verify-off
 api/tls.rb:3 code.tls-verify-off
 api/tls.rb:4 code.tls-verify-off
@@ -267,6 +275,7 @@ api/Users.cs:13 code.weak-hash
 api/Users.cs:14 code.weak-hash
 api/Users.cs:15 code.tls-verify-off
 api/Users.cs:16 code.tls-verify-off
+api/Users.cs:18 code.unsafe-deserialization
 api/handler.go:22 code.weak-hash
 api/handler.go:23 code.weak-hash
 api/handler.go:25 code.weak-hash
@@ -414,11 +423,18 @@ api/views.py:96 code.debug-enabled
 api/views.py:97 code.debug-enabled
 api/downloads_controller.rb:18 code.command-injection
 api/views.py:101 code.path-traversal
+api/views.py:114 code.unsafe-deserialization
+api/views.py:115 code.unsafe-deserialization
+api/views.py:116 code.unsafe-deserialization
 web/app.js:113 code.xss-inner-html
+web/app.js:117 code.weak-cipher
 api/index.php:27 code.unsafe-deserialization
+api/index.php:28 code.ssrf
+api/index.php:29 code.ssrf
 api/users_controller.rb:13 code.eval
 api/users_controller.rb:14 code.eval
 api/users_controller.rb:15 code.jwt-none
+api/users_controller.rb:16 code.unsafe-deserialization
 api/handler.go:27 code.tls-verify-off
 api/random_tokens.php:2 code.insecure-random
 api/random_tokens.php:3 code.insecure-random
@@ -449,6 +465,7 @@ web/timers.js:1 code.eval
 web/timers.js:2 code.eval
 web/timers.js:3 code.eval
 web/app.js:116 code.eval
+web/Profile.cshtml:1 code.xss-raw-html
 api/tls_clients.py:4 code.tls-verify-off
 api/tls_clients.py:5 code.tls-verify-off
 api/tls_clients.py:6 code.tls-verify-off
@@ -465,3 +482,5 @@ api/views.py:108 code.ssrf
 api/views.py:109 code.ssrf
 api/views.py:110 code.ssrf
 api/views.py:111 code.ssrf
+api/views.py:120 code.debug-enabled
+api/views.py:121 code.debug-enabled
