@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 
 use crate::{Options, Severity};
 
+const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
 fn failure(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
@@ -42,7 +44,10 @@ fn handle(msg: &Value, offline: bool) -> Option<Value> {
     let id = id?;
     let reply = match method {
         "initialize" => Ok(json!({
-            "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+            "protocolVersion": msg["params"]["protocolVersion"]
+                .as_str()
+                .filter(|v| PROTOCOL_VERSIONS.contains(v))
+                .unwrap_or(PROTOCOL_VERSIONS[0]),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "safe-anything", "version": env!("CARGO_PKG_VERSION") },
             "instructions": "Use `scan` to check a folder for vulnerabilities, leaked secrets, risky mobile and cloud config, vulnerable dependencies and unsafe AI agent setups. Each finding has a file, a line, why it matters and how to fix it.",
@@ -163,9 +168,9 @@ fn call(params: &Value, server_offline: bool) -> Value {
                 }
                 (Err(message), _) | (_, Err(message)) => return error(&message),
             };
-            let min = match &args["severity"] {
-                Value::Null => Severity::Low,
-                v => match v.as_str().and_then(Severity::parse) {
+            let min = match args.get("severity") {
+                None => Severity::Low,
+                Some(v) => match v.as_str().and_then(Severity::parse) {
                     Some(s) => s,
                     None => {
                         return error(&format!(
@@ -217,6 +222,25 @@ mod tests {
         assert_eq!(r["result"], json!({}));
         let r = reply(json!({"jsonrpc": "2.0", "id": 2, "method": "nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn initialize_answers_with_a_supported_protocol_version() {
+        for (params, expected) in [
+            (json!({"protocolVersion": "2024-11-05"}), "2024-11-05"),
+            (json!({"protocolVersion": "2025-03-26"}), "2025-03-26"),
+            (json!({"protocolVersion": "1999-01-01"}), "2025-06-18"),
+            (json!({"protocolVersion": "not-a-version"}), "2025-06-18"),
+            (json!({"protocolVersion": 7}), "2025-06-18"),
+            (json!({}), "2025-06-18"),
+        ] {
+            let r =
+                reply(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": params}))
+                    .unwrap();
+            assert_eq!(r["result"]["protocolVersion"], expected, "{r}");
+        }
+        let r = reply(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"})).unwrap();
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
     }
 
     #[test]
@@ -301,7 +325,7 @@ mod tests {
 
     #[test]
     fn a_misspelled_severity_is_an_error_not_low() {
-        for severity in [json!("critcal"), json!(3)] {
+        for severity in [json!("critcal"), json!(3), json!(null)] {
             let r = call(
                 &json!({"name": "scan", "arguments": {"path": ".", "offline": true, "severity": severity}}),
                 false,
@@ -311,6 +335,15 @@ mod tests {
             assert!(text.starts_with("unknown severity"), "{text}");
             assert!(text.contains(&severity.to_string()), "{text}");
         }
+        let dir =
+            std::env::temp_dir().join(format!("safe-anything-mcp-severity-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = call(
+            &json!({"name": "scan", "arguments": {"path": dir.to_str().unwrap(), "offline": true}}),
+            false,
+        );
+        assert!(r.get("isError").is_none(), "{r}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

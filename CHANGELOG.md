@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+- MCP: `initialize` answers with a protocol version the server supports (`2025-06-18`,
+  `2025-03-26` or `2024-11-05`) instead of echoing back whatever the client sent; an unknown
+  or missing version gets `2025-06-18` (#492 by @anhnt256).
+- MCP: `scan` refuses an explicit `"severity": null` with the same `unknown severity` error a
+  typo gets, instead of quietly scanning at `low`; a missing `severity` still means `low` (#491 by @anhnt256).
+- Secrets: `secret.telegram-bot-token` now also reports a token right after an escaped `\n`, `\r`
+  or `\t` in a quoted string, and a second token after an escape is masked too (#490 by @anhnt256).
+- Secrets: `secret.databricks-token` now also reports a token right after an escaped `\n`, `\r`
+  or `\t` in a quoted string, like the other provider rules (#489 by @anhnt256).
+- Secrets: `secret.pypi-token` now also reports a token right after an escaped `\n`, `\r`
+  or `\t` in a quoted string, like the other provider rules (#488 by @anhnt256).
+- Secrets: `secret.shopify-token` now also reports a token right after an escaped `\n`, `\r`
+  or `\t` in a quoted string, like the other provider rules (#487 by @anhnt256).
+- Secrets: `secret.gitlab-token` now also reports a token right after an escaped `\n`, `\r`
+  or `\t` in a quoted string, like the other provider rules (#486 by @anhnt256).
+- CLI: `--json` now adds the same `incomplete` list as MCP `scan`, one sentence per reason, when
+  the scan did not finish. A finished scan's JSON is unchanged (#493 by @seuthootDev).
+- Mobile: `mobile.webview-file-access` in Java and Kotlin now needs `= true` or
+  `setAllow...FromFileURLs(true)`, so a getter read, a trailing comment or a log string that names
+  the setting is no longer a high finding. The bare React Native prop is still read in `js`, `jsx`,
+  `ts` and `tsx` files (#498 by @seuthootDev).
+- Agent: `agent.sensitive-file-access` now also reports `~/.gnupg` and the Azure CLI token caches
+  `~/.azure/msal_token_cache.json` and `~/.azure/accessTokens.json` (also as `$HOME` or `${HOME}`).
+  Instructions that forbid them, and project folders such as `./.gnupg-test/`, stay quiet (#508 by @luciertanner).
+- Config: `config.nginx-autoindex` and `config.weak-tls-version` now also read nginx image templates
+  named `*.conf.template` (such as `templates/default.conf.template`). Other `.template` files stay
+  unread (#505 by @luciertanner).
+- Config: `config.weak-tls-version` now also reads Apache `SSLProxyProtocol`, so
+  `SSLProxyProtocol all -SSLv3` is reported. `SSLProxyProtocol -all +TLSv1.2 +TLSv1.3` and
+  commented-out lines stay quiet (#504 by @luciertanner).
+- Config: `config.remote-script` now also reports `eval "$(curl ...)"` and `eval "$(wget ...)"`,
+  like `agent.remote-script` already did. `eval "$(ssh-agent -s)"` and commented-out lines stay quiet
+  (#501 by @luciertanner).
+- Mobile: `mobile.ios-ats-disabled` now also reads Expo's `app.json`, `app.config.js` and
+  `app.config.ts`, and reports `NSAllowsArbitraryLoads` (and the `InWebContent` / `ForMedia` forms)
+  set to `true` under `ios.infoPlist`. `false` stays quiet (#499 by @luciertanner).
+- Code: `code.sql-grant-all` now also reports PostgreSQL roles made superusers with `CREATE|ALTER
+  USER|ROLE ... SUPERUSER`. `NOSUPERUSER` stays quiet (#495 by @luciertanner).
+- Agent: `agent.sensitive-file-access` now also reports `.ssh` under a home folder written
+  out in full (`/root/.ssh`, `/home/<name>/.ssh`, `/Users/<name>/.ssh`,
+  `%USERPROFILE%\.ssh`). A project path such as `tests/fixtures/.ssh/config` stays
+  quiet (#509 by @anhnt256).
 - Code: `code.sql-plaintext-password` now also reports PostgreSQL `ALTER USER|ROLE ... PASSWORD '...'`
   (with or without `WITH` or `ENCRYPTED`) and MySQL `SET PASSWORD FOR ... = '...'`. `PASSWORD NULL`
   stays quiet (#494 by @luciertanner).

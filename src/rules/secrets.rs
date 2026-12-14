@@ -296,7 +296,8 @@ pub fn plausible(id: &str, value: Option<&str>, after: &str) -> bool {
         | "secret.sendgrid-key"
         | "secret.vault-token"
         | "secret.heroku-key"
-        | "secret.flyio-token" => {
+        | "secret.flyio-token"
+        | "secret.telegram-bot-token" => {
             !after.starts_with(|c: char| c.is_ascii_alphanumeric() || "_-".contains(c))
         }
         "secret.github-token" => {
@@ -411,7 +412,7 @@ pub static RULES: &[Rule] = &[
     secret!(
         "secret.gitlab-token",
         Critical,
-        r"\b(?:gl(?:pat|dt|rt)-[0-9a-zA-Z_\-]{20,}(?:\.[0-9a-z]{2}\.[0-9a-z]{9})?|glptt-[0-9a-f]{40}\b)",
+        r"(?:\\[nrt]|\b)(gl(?:pat|dt|rt)-[0-9a-zA-Z_\-]{20,}(?:\.[0-9a-z]{2}\.[0-9a-z]{9})?|glptt-[0-9a-f]{40}\b)",
         "A GitLab token is written in the file."
     ),
     secret!(
@@ -445,7 +446,7 @@ pub static RULES: &[Rule] = &[
     secret!(
         "secret.shopify-token",
         Critical,
-        r"\bshp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}\b",
+        r"(?:\\[nrt]|\b)(shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32})\b",
         "A Shopify access token is written in the file."
     ),
     secret!(
@@ -469,7 +470,7 @@ pub static RULES: &[Rule] = &[
     secret!(
         "secret.pypi-token",
         Critical,
-        r"\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_\-]{50,}",
+        r"(?:\\[nrt]|\b)(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_\-]{50,})",
         "A PyPI upload token is written in the file."
     ),
     secret!(
@@ -553,7 +554,7 @@ pub static RULES: &[Rule] = &[
     secret!(
         "secret.telegram-bot-token",
         High,
-        r"\b([0-9]{8,10}:[A-Za-z0-9_\-]{35})(?:[^A-Za-z0-9_\-]|\z)",
+        r"(?:\\[nrt]|\b)([0-9]{8,10}:[A-Za-z0-9_\-]{35})",
         "A Telegram bot token is written in the file."
     ),
     secret!(
@@ -577,7 +578,7 @@ pub static RULES: &[Rule] = &[
     secret!(
         "secret.databricks-token",
         Critical,
-        r"\bdapi[0-9a-f]{32}(?:-\d)?\b",
+        r"(?:\\[nrt]|\b)(dapi[0-9a-f]{32}(?:-\d)?)\b",
         "A Databricks personal access token is written in the file."
     ),
     Rule {
@@ -1417,6 +1418,54 @@ mod tests {
                 .concat(),
                 ["gh", "p_", "short123"].concat(),
                 "_",
+            ),
+            (
+                "secret.gitlab-token",
+                [
+                    "gl",
+                    "pat-",
+                    &concat!("Q7mZ2xK9", "pL4vR8tN3wB6").repeat(2)[..20],
+                ]
+                .concat(),
+                ["gl", "pat-", "short"].concat(),
+                // A GitLab token body has no fixed length, so it has no too-long form to reject.
+                "",
+            ),
+            (
+                "secret.shopify-token",
+                ["sh", "pat_", &"a3f91c07d5e284b6".repeat(2)].concat(),
+                ["sh", "pat_", "123"].concat(),
+                "a",
+            ),
+            (
+                "secret.pypi-token",
+                [
+                    "py",
+                    "pi-",
+                    "AgEIcHlw",
+                    "aS5vcmc",
+                    &concat!("Q7mZ2xK9", "pL4vR8tN3wB6yH1cF5jD0sG").repeat(2)[..50],
+                ]
+                .concat(),
+                ["py", "pi-", "simple"].concat(),
+                // A PyPI token body has no fixed length, so it has no too-long form to reject.
+                "",
+            ),
+            (
+                "secret.databricks-token",
+                ["da", "pi", &"a3f91c07d5e284b6".repeat(2)].concat(),
+                ["da", "pi", "123"].concat(),
+                "a",
+            ),
+            (
+                "secret.telegram-bot-token",
+                [
+                    "1234567890:",
+                    &concat!("Q7mZ2xK9", "pL4vR8tN3wB6yH1cF5jD0sG").repeat(2)[..35],
+                ]
+                .concat(),
+                ["1234567890:", "short"].concat(),
+                "a",
             ),
             (
                 "secret.openai-key",
