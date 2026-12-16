@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Code: `code.weak-hash` now also reports Node's one-shot `crypto.hash("md5", ...)` /
+  `crypto.hash("sha1", ...)` and Web Crypto's `crypto.subtle.digest("SHA-1", ...)` (#662 by @JuanMCanchala).
+- Agent: VS Code and Copilot custom agents (`.github/agents/*.agent.md`) and chat modes
+  (`.github/chatmodes/*.chatmode.md`) are now read as agent files, so prompt injection in them is
+  reported like it already was for `.github/prompts/` (#598 by @jay23606).
+- Code: `code.unsafe-deserialization` now also reports Kotlin's `ObjectInputStream(input)`, written
+  without `new`, and the fully qualified `java.io.ObjectInputStream(...)` (#563 by @Moaz-Khur).
 - Agent: `agent.sensitive-file-access` now also reports Windows home paths: `%USERPROFILE%\`,
   `$env:USERPROFILE\` and `~\` followed by a known credential file, with `\` between folders
   (`%USERPROFILE%\.aws\credentials`, `~\.docker\config.json`) (#596 by @Moaz-Khur).

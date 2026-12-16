@@ -14,6 +14,10 @@ api/UserRepo.java:7 code.sql-injection
 api/Servlet.java:1 code.insecure-random
 api/Servlet.java:3 code.insecure-random
 api/Session.java:2 code.insecure-random
+api/Session.kt:7 code.unsafe-deserialization
+api/Session.kt:8 code.unsafe-deserialization
+api/Session.kt:9 code.unsafe-deserialization
+api/Session.kt:14 code.unsafe-deserialization
 api/UserRepo.java:10 code.insecure-cookie
 api/UserRepo.java:22 code.insecure-cookie
 api/UserRepo.java:24 code.tls-verify-off
@@ -130,6 +134,9 @@ api/hash_libs.py:2 code.weak-hash
 api/hash_libs.py:3 code.weak-hash
 web/hash_libs.js:2 code.weak-hash
 web/hash_libs.js:3 code.weak-hash
+web/hash_libs.js:5 code.weak-hash
+web/hash_libs.js:6 code.weak-hash
+web/hash_libs.js:7 code.weak-hash
 web/app.js:103 code.weak-hash
 web/app.js:104 code.weak-hash
 web/app.js:27 code.insecure-cookie
