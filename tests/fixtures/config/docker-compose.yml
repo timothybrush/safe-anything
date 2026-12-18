@@ -57,3 +57,20 @@ services:
         target: /run/containerd/containerd.sock
       # - /run/k3s/containerd/containerd.sock:/run/containerd/containerd.sock
       - /etc/crio/crio.conf:/etc/crio/crio.conf:ro
+  closing-quote:
+    image: busybox
+    command: "echo
+"
+    network_mode: host
+    privileged: true
+  apostrophe-comment: {image: busybox, labels: {note: a 'quote}} # {pid: host}
+  apostrophe-comment-priv: {image: busybox, labels: {note: a 'quote}} # {privileged: true}
+  closing-comment:
+    image: busybox
+    command: "echo
+" # {pid: host}
+    network_mode: host
+    entrypoint: "sh
+      " # {ipc: host}
+  anchor-hyphen: {image: busybox, labels: {note: &note-id 'a # b'}, privileged: true}
+  verbatim-tag: {image: busybox, command: !<tag:yaml.org,2002:str> "echo # x", pid: host} # done

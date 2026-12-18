@@ -219,8 +219,14 @@ struct Layout {
 
 impl Layout {
     fn in_quotes(&self, at: usize) -> bool {
+        self.quote_end(at).is_some()
+    }
+
+    /// Where the quoted value around `at` closes, if `at` is inside one.
+    fn quote_end(&self, at: usize) -> Option<usize> {
         let next = self.quoted.partition_point(|&(_, end)| end <= at);
-        self.quoted.get(next).is_some_and(|&(start, _)| start <= at)
+        let &(start, end) = self.quoted.get(next)?;
+        (start <= at).then_some(end)
     }
 }
 
@@ -313,14 +319,16 @@ fn workflow_layout(text: &Text) -> Layout {
                 &mut quoted,
             );
         } else if value.starts_with(['\'', '"']) {
-            read_to = scalar_end(text.src.as_bytes(), start);
-            quoted.push((start + 1, read_to));
+            let end = scalar_end(text.src.as_bytes(), start);
+            // Past the closing quote, so a line that starts with it is not read as a new value.
+            read_to = end + 1;
+            quoted.push((start + 1, end));
             if script {
                 // `afterBuild: "..."` is a script only on the lines below the key.
                 let below = *held != Held::Script;
                 quoted_scripts.push(QuotedScript {
                     start: if below { start + value.len() } else { start },
-                    end: read_to,
+                    end,
                     quote: value.as_bytes()[0],
                 });
             }
@@ -1037,6 +1045,8 @@ fn yaml_comment_start(line: &str) -> Option<usize> {
     let b = line.as_bytes();
     let mut quote = None;
     let mut scalar_start = true;
+    // In an anchor, tag or `?`, after which the value starts.
+    let mut property = false;
     let mut i = 0;
     while i < b.len() {
         match (quote, b[i]) {
@@ -1049,7 +1059,32 @@ fn yaml_comment_start(line: &str) -> Option<usize> {
             (Some(_), _) => {}
             (None, b'#') if i == 0 || matches!(b[i - 1], b' ' | b'\t') => return Some(i),
             (None, b'"' | b'\'') if scalar_start => quote = Some(b[i]),
-            (None, b' ' | b'\t' | b'-' | b'[' | b'{' | b',' | b':') => scalar_start = true,
+            (None, b'&' | b'!' | b'?') if scalar_start => {
+                // Skip the whole anchor or tag, whose `-`, `:` or `,` start nothing: a verbatim
+                // `!<...>` ends at its `>`, the others at a space or a flow indicator.
+                let rest = &b[i..];
+                let len = match (rest[0], rest.get(1)) {
+                    (b'?', _) => 1,
+                    (b'!', Some(b'<')) => rest
+                        .iter()
+                        .position(|&c| c == b'>')
+                        .map_or(rest.len(), |p| p + 1),
+                    _ => rest
+                        .iter()
+                        .position(|&c| c.is_ascii_whitespace() || b",[]{}".contains(&c))
+                        .unwrap_or(rest.len()),
+                };
+                i += len - 1;
+                property = true;
+                scalar_start = false;
+            }
+            // A space inside plain text, as in `a 'b`, does not start a new value.
+            (None, b' ' | b'\t') => scalar_start |= std::mem::take(&mut property),
+            (None, b'-' | b'[' | b'{' | b',' | b':') => {
+                scalar_start = true;
+                // `[&x,foo 'bar]`: the anchor's value ended at the `,`.
+                property = false;
+            }
             (None, _) => scalar_start = false,
         }
         i += 1;
@@ -1574,7 +1609,6 @@ pub fn keep(file: &FileInfo, text: &Text, f: &Finding, hcl: &mut HclWalk) -> boo
         }
         "config.privileged-container" | "config.k8s-host-access" => {
             let line = text.line(f.line);
-            let code = &line[..yaml_comment_start(line).unwrap_or(line.len())];
             let rule = if f.rule == "config.privileged-container" {
                 &PRIVILEGED
             } else {
@@ -1585,6 +1619,14 @@ pub fn keep(file: &FileInfo, text: &Text, f: &Finding, hcl: &mut HclWalk) -> boo
                 .facts
                 .layout
                 .get_or_insert_with(|| workflow_layout(text));
+            // A line that closes a quoted value from above, whose newline is quoted, has its
+            // comment after the quote.
+            let from = start
+                .checked_sub(1)
+                .and_then(|newline| layout.quote_end(newline))
+                .map_or(0, |end| (end + 1 - start).min(line.len()));
+            let rest = &line[from..];
+            let code = &line[..from + yaml_comment_start(rest).unwrap_or(rest.len())];
             // Not `command: "echo {privileged: true}"`, which only holds the text. The
             // `options:` form is a GitHub Actions container, so other YAML files stay quiet.
             rule.captures_iter(code).any(|caps| {
@@ -1770,6 +1812,16 @@ mod tests {
             ("a: \"b \\\" # c\" # d", Some(14)),
             ("a: 'it''s # c' # d", Some(15)),
             ("a: it's # c", Some(8)),
+            ("a: it 's # c", Some(9)),
+            ("{a: b 'c} # d", Some(10)),
+            ("a: &x 'b # c' # d", Some(14)),
+            ("a: !!str 'b # c' # d", Some(17)),
+            ("? 'a # b'", None),
+            ("a: [&x,foo 'bar] # c", Some(17)),
+            ("a: &note-id 'b # c' # d", Some(20)),
+            ("a: !<tag:yaml.org,2002:str> 'b # c' # d", Some(36)),
+            ("a: !e-x 'b # c' # d", Some(16)),
+            ("a: &<x b # c > d", Some(9)),
             ("- \"a\": 'x'", None),
             ("", None),
         ] {
