@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Code: `code.ssrf` now also reports request-derived URLs passed to Axios `delete`, `patch`, `head`
+  and `options` methods (#682 by @leninworld).
+- Code: the Ruby entry of `code.command-injection` no longer lets a match run on from the closing backtick of
+  a command into the next line, so a `system("...#{x}")` or `exec(...)` right after a backtick line is reported again
+  (#685 by @tannn86).
+- Config: `config.gha-script-injection` now also reports `github.event.pages[0].page_name` (and `pages.*.page_name`)
+  in a `run:` step, like the other outsider-written event fields.
 - Code: `code.command-injection` in Go now also reports `exec.CommandContext` when the context argument
   is a call or field expression (such as `r.Context()` or `context.Background()`), and `exec.Command` /
   `exec.CommandContext` with `zsh`, `dash`, `powershell` or `pwsh` followed by `-c` or `-Command` (#680 by @brixtonpham).

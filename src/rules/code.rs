@@ -639,7 +639,7 @@ pub static RULES: &[Rule] = &[
         "code.command-injection",
         High,
         rb,
-        r#"\b(?:system|exec|spawn|IO\.popen|Open3\.(?:capture2e|capture2|capture3|popen2|popen3|pipeline))\s*\(?\s*"[^"]*#\{|`[^`]*#\{|%x\([^)]*#\{"#,
+        r#"\b(?:system|exec|spawn|IO\.popen|Open3\.(?:capture2e|capture2|capture3|popen2|popen3|pipeline))\s*\(?\s*"[^"]*#\{|[=(,\[{][ \t]*`[^`]*#\{|`[^`\n]*#\{|%x\([^)]*#\{"#,
         None,
         CMD_MSG,
         CMD_FIX
@@ -979,7 +979,7 @@ pub static RULES: &[Rule] = &[
         "code.ssrf",
         High,
         js,
-        r"\b(?:fetch|axios(?:\.(?:get|post|put|request))?|got|needle|http\.get|https\.get|request)\s*\(\s*req\.(?:query|params|body)",
+        r"\b(?:fetch|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|got|needle|http\.get|https\.get|request)\s*\(\s*req\.(?:query|params|body)",
         None,
         "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
         "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
