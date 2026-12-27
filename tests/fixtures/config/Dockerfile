@@ -20,3 +20,22 @@ ADD --checksum=sha256:24454f830cdb571e2c4ad15481119c43b3cafd48dd869a9b2945d1036d
 ADD ["vendor/local.tar.gz", "https://get.acme.io/mixed.tar.gz", "/opt/"]
 ADD --checksum=sha256:24454f830cdb571e2c4ad15481119c43b3cafd48dd869a9b2945d1036d1dc68d ["vendor/local.tar.gz", "https://get.acme.io/ok-mixed.tar.gz", "/opt/"]
 ADD ["vendor/local.tar.gz", "https://get.acme.io/destination.tar.gz"]
+
+  ADD https://get.acme.io/indented.tar.gz /opt/
+  ADD --checksum=sha256:24454f830cdb571e2c4ad15481119c43b3cafd48dd869a9b2945d1036d1dc68d https://get.acme.io/indented.tar.gz /opt/
+RUN yarn global \
+    add https://get.acme.io/pkg.tgz /tmp
+RUN printf '%s\n' \
+    ADD https://get.acme.io/printed.tar.gz /tmp
+# a comment line ending in a backslash continues nothing \
+  ADD https://get.acme.io/after-comment.tar.gz /opt/
+RUN echo \\
+  ADD https://get.acme.io/after-double.tar.gz /opt/
+RUN printf '%s\n' \
+# a comment inside the continuation
+    ADD https://get.acme.io/printed-after-comment.tar.gz /tmp
+RUN echo \ 
+  ADD https://get.acme.io/after-nbsp.tar.gz /opt/
+RUN printf '%s\n' \
+ 
+    ADD https://get.acme.io/printed-after-blank.tar.gz /tmp

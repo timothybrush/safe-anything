@@ -182,3 +182,7 @@ k8s/deploy.yaml:22 config.docker-socket-mount
 install.sh:53 config.remote-script
 install.sh:54 config.remote-script
 install.sh:55 config.remote-script
+Dockerfile:24 config.docker-add-url
+Dockerfile:31 config.docker-add-url
+Dockerfile:33 config.docker-add-url
+Dockerfile:38 config.docker-add-url

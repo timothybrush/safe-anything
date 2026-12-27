@@ -436,8 +436,9 @@ pub static RULES: &[Rule] = &[
         dockerfile,
         // JSON form: a URL in any source operand counts, not just the first;
         // the final operand is the destination, so a URL there does not.
-        // The match starts at ADD, so a --checksum= flag stays in `unless` scope.
-        r##"(?mi)^ADD\s+(?:--\S+\s+)*(?:https?://|\[\s*(?:(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s,\]]+)\s*,\s*)*(?:"https?://(?:[^"\\\n]|\\.)*"|'https?://(?:[^'\\\n]|\\.)*'|https?://[^\s,\]]+)\s*,\s*["']?[^\s,\]])"##,
+        // The match starts at the line start, so a --checksum= flag stays in `unless` scope.
+        // An indented ADD must be uppercase, so a lowercase shell `add` on a RUN continuation line stays quiet.
+        r##"(?mi)^(?:ADD|[ \t]+(?-i:ADD))\s+(?:--\S+\s+)*(?:https?://|\[\s*(?:(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s,\]]+)\s*,\s*)*(?:"https?://(?:[^"\\\n]|\\.)*"|'https?://(?:[^'\\\n]|\\.)*'|https?://[^\s,\]]+)\s*,\s*["']?[^\s,\]])"##,
         Some(r"(?i)\s--checksum="),
         "ADD downloads a remote file at build time without checking it.",
         "Use ADD --checksum=sha256:..., download with curl and verify a checksum, or COPY a vendored file."
@@ -1734,8 +1735,25 @@ fn is_public_access_block(header: &str) -> bool {
         )
 }
 
+/// Whether Dockerfile line `n` continues the instruction above it: the nearest earlier line that
+/// is not blank or a comment ends with one `\` (two end the instruction), as BuildKit reads it.
+/// Only spaces and tabs may follow the `\`. Blank and comment lines inside a continuation are
+/// skipped, and a comment never starts one.
+fn continues_instruction(text: &Text, n: usize) -> bool {
+    (1..n)
+        .rev()
+        .map(|p| text.line(p))
+        .find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .map(|l| l.trim_end_matches([' ', '\t']))
+        .is_some_and(|l| l.ends_with('\\') && !l.ends_with("\\\\"))
+}
+
 pub fn keep(file: &FileInfo, text: &Text, f: &Finding, hcl: &mut HclWalk) -> bool {
     match f.rule.as_str() {
+        "config.docker-add-url" => {
+            // An indented ADD that continues the previous instruction is one of its operands.
+            !text.line(f.line).starts_with([' ', '\t']) || !continues_instruction(text, f.line)
+        }
         "config.docker-unpinned-image" => {
             let docker = hcl
                 .facts
