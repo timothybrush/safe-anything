@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Code: `code.cors-wildcard` now also reports a wildcard in Flask-CORS's route decorator,
+  `@cross_origin(origins="*")`. A fixed origin stays quiet, and so does a wildcard that is commented
+  out between its arguments (#697 by @leninworld).
 - Config: `config.docker-add-url` now also reports a remote `ADD` without a checksum when the instruction is
   indented with spaces or tabs. An indented `ADD` must be uppercase and stays quiet when it continues the
   instruction above it, such as a `RUN` line ending in `\` (#695 by @leninworld).

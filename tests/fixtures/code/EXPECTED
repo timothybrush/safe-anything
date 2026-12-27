@@ -557,3 +557,11 @@ web/app.js:129 code.ssrf
 web/app.js:131 code.ssrf
 web/app.js:132 code.ssrf
 web/app.js:133 code.ssrf
+
+api/flask_cors_views.py:9 code.cors-wildcard
+api/flask_cors_views.py:15 code.cors-wildcard
+api/flask_cors_views.py:53 code.cors-wildcard
+api/flask_cors_views.py:113 code.cors-wildcard
+api/flask_cors_views.py:119 code.cors-wildcard
+api/flask_cors_views.py:125 code.cors-wildcard
+api/flask_cors_views.py:131 code.cors-wildcard
