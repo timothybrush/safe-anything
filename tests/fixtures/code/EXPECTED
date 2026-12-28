@@ -565,3 +565,16 @@ api/flask_cors_views.py:113 code.cors-wildcard
 api/flask_cors_views.py:119 code.cors-wildcard
 api/flask_cors_views.py:125 code.cors-wildcard
 api/flask_cors_views.py:131 code.cors-wildcard
+api/handler.go:34 code.ssrf
+api/handler.go:35 code.ssrf
+api/handler.go:36 code.ssrf
+api/handler.go:37 code.ssrf
+api/handler.go:38 code.ssrf
+api/handler.go:39 code.ssrf
+api/handler.go:40 code.ssrf
+api/handler.go:41 code.ssrf
+api/handler.go:42 code.ssrf
+api/handler.go:43 code.ssrf
+api/handler.go:53 code.ssrf
+api/handler.go:54 code.ssrf
+api/handler.go:55 code.ssrf

@@ -539,32 +539,97 @@ fn toml_packages(file: &FileInfo, text: &str, eco: &str, need_source: bool) -> V
     out
 }
 
-fn go_mod(file: &FileInfo, text: &str) -> Vec<Package> {
-    let mut out = Vec::new();
-    let mut block = false;
-    for (i, line) in text.lines().enumerate() {
-        let l = line.split("//").next().unwrap_or("").trim();
-        if l == "require (" || l == "require(" {
-            block = true;
-            continue;
-        }
-        if block && l == ")" {
-            block = false;
-            continue;
-        }
-        let spec = if block {
-            l
-        } else if let Some(s) = l.strip_prefix("require ") {
-            s.trim()
-        } else {
-            continue;
+/// The words of a `go.mod` line, up to its comment. A parenthesis is a word of its own. A path may
+/// be quoted (`"../my fork"`), which keeps its spaces, parentheses and `//`.
+fn go_words(mut line: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    loop {
+        line = line.trim_start();
+        let Some(first) = line.chars().next() else {
+            return words;
         };
-        let mut parts = spec.split_whitespace();
-        if let (Some(name), Some(v)) = (parts.next(), parts.next()) {
-            out.push(pkg("Go", name, v, file, i + 1));
+        if line.starts_with("//") {
+            return words;
+        }
+        let end = match first {
+            '"' | '`' => {
+                let mut escaped = false;
+                let close = line.char_indices().skip(1).find(|&(_, c)| {
+                    let closes = c == first && !escaped;
+                    escaped = c == '\\' && first == '"' && !escaped;
+                    closes
+                });
+                let close = close.map_or(line.len(), |(at, _)| at);
+                words.push(&line[1..close]);
+                line = line.get(close + 1..).unwrap_or("");
+                continue;
+            }
+            '(' | ')' => 1,
+            _ => {
+                let word = line
+                    .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')'))
+                    .map_or(line, |end| &line[..end]);
+                word.find("//").unwrap_or(word.len())
+            }
+        };
+        words.push(&line[..end]);
+        line = &line[end..];
+    }
+}
+
+/// The modules a `go.mod` requires, after its `replace` directives: Go builds the
+/// replacement, so that is the module and version to look up, on the line that names it. A
+/// module replaced by a local folder is not fetched and is left out.
+fn go_mod(file: &FileInfo, text: &str) -> Vec<Package> {
+    let mut required: Vec<(&str, &str, usize)> = Vec::new();
+    // Keyed by the module and the one version replaced, or `None` for every version.
+    // The value is the new module and version, or `None` for a local folder.
+    let mut replaced = HashMap::new();
+    let mut block = "";
+    for (i, line) in text.lines().enumerate() {
+        let words = go_words(line);
+        let (verb, args) = match words.as_slice() {
+            [verb, "("] => {
+                block = verb;
+                continue;
+            }
+            [")"] => {
+                block = "";
+                continue;
+            }
+            [verb, args @ ..] if block.is_empty() => (*verb, args),
+            args => (block, args),
+        };
+        match (verb, args) {
+            ("require", [name, version, ..]) => required.push((name, version, i + 1)),
+            ("replace", [old, rest @ ..]) => {
+                let (version, new) = match rest {
+                    ["=>", new @ ..] => (None, new),
+                    [version, "=>", new @ ..] => (Some(*version), new),
+                    _ => continue,
+                };
+                let new = match new {
+                    [name, version] => Some((*name, *version, i + 1)),
+                    [_] => None,
+                    _ => continue,
+                };
+                replaced.insert((*old, version), new);
+            }
+            _ => {}
         }
     }
-    out
+    required
+        .into_iter()
+        .filter_map(|(name, version, line)| {
+            // A replacement of this very version is used before one of every version.
+            replaced
+                .get(&(name, Some(version)))
+                .or_else(|| replaced.get(&(name, None)))
+                .copied()
+                .unwrap_or(Some((name, version, line)))
+        })
+        .map(|(name, version, line)| pkg("Go", name, version, file, line))
+        .collect()
 }
 
 fn gemfile_lock(file: &FileInfo, text: &str) -> Vec<Package> {
@@ -2079,6 +2144,70 @@ mod tests {
     fn go_mod_require_block_without_a_space_is_read() {
         let text = "module x\nrequire(\n\tj.k/l v1.0.0\n)\n";
         assert_eq!(lock("go.mod", text), [row("j.k/l", "1.0.0", 3)]);
+    }
+
+    #[test]
+    fn go_mod_replacements_are_read_instead_of_what_they_replace() {
+        let text = "\
+module x
+
+require (
+\tany.example/m v1.0.0
+\tone.example/m v1.1.0
+\tother.example/m v1.2.0
+\tboth.example/m v1.3.0
+\tlocal.example/m v1.4.0 // indirect
+\tquoted.example/m v1.4.0
+\tkept.example/m v1.5.0
+)
+
+replace any.example/m => any.example/m v1.0.9 // the fixed release
+
+replace (
+\tone.example/m v1.1.0 => fork.example/m v1.1.9
+\tother.example/m v1.0.0 => other.example/m v1.2.9
+\tboth.example/m => both.example/m v1.3.8
+\tboth.example/m v1.3.0 => both.example/m v1.3.9
+\tlocal.example/m => ../local
+\t\"quoted.example/m\" => \"../my \\\" fork(//local\"
+\tunused.example/m => unused.example/m v9.0.0
+)
+";
+        assert_eq!(
+            lock("go.mod", text),
+            [
+                row("any.example/m", "1.0.9", 13),
+                row("fork.example/m", "1.1.9", 16),
+                row("other.example/m", "1.2.0", 6),
+                row("both.example/m", "1.3.9", 19),
+                row("kept.example/m", "1.5.0", 10),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_long_go_mod_line_is_read_in_linear_time() {
+        let text = format!("require {}", "a ".repeat(1 << 20));
+        let start = std::time::Instant::now();
+        assert_eq!(lock("go.mod", &text), [row("a", "a", 1)]);
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    }
+
+    #[test]
+    fn go_mod_directives_that_require_nothing_are_skipped() {
+        let text = "\
+module x
+go 1.24
+tool j.k/cmd
+exclude j.k/l v1.0.1
+retract (
+\tv1.0.0
+\t[v1.1.0, v1.2.0]
+)
+replace j.k/l => ./l
+require j.k/m v1.0.0
+";
+        assert_eq!(lock("go.mod", text), [row("j.k/m", "1.0.0", 10)]);
     }
 
     #[test]

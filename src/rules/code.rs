@@ -319,6 +319,33 @@ const DESER_MSG: &str =
     "Untrusted data is deserialized with a format that can run code or build arbitrary objects.";
 const DESER_FIX: &str = "Use a data-only format such as JSON, or a safe loader, and never deserialize input from users or the network.";
 
+/// A Go string or rune literal.
+macro_rules! go_str {
+    () => {
+        r#""(?:[^"\\\n]|\\.)*"|`[^`\n]*`|'(?:[^'\\\n]|\\.[0-9a-fA-F]*)'"#
+    };
+}
+
+/// One argument of a Go call: names, strings, indexes (`methods[0]`), and calls up to two
+/// deep (`f(r.Context())`). A composite literal (`[]string{"a", "b"}`) has commas of its own
+/// and is not read.
+macro_rules! go_arg {
+    () => {
+        concat!(
+            r#"(?:[^,(){}\[\];"'`\n]|"#,
+            go_str!(),
+            r#"|\[(?:[^(){}\[\];"'`\n]|"#,
+            go_str!(),
+            r")*\]",
+            r#"|\((?:[^(){};"'`\n]|"#,
+            go_str!(),
+            r#"|\((?:[^(){};"'`\n]|"#,
+            go_str!(),
+            r")*\))*\))+"
+        )
+    };
+}
+
 pub static RULES: &[Rule] = &[
     rule!(
         "code.xss-inner-html",
@@ -998,6 +1025,27 @@ pub static RULES: &[Rule] = &[
         High,
         go,
         r"\bhttp\.(?:Get|Head|Post)\(\s*(?:r|req)\.(?:FormValue\(|URL\.Query\(\)\.Get\()",
+        None,
+        "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
+        "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
+    ),
+    // Go: the other `net/http` calls that take the URL as an argument. `http.NewRequest` and
+    // `http.NewRequestWithContext` are how a proxy passes on headers, and `http.PostForm` posts a
+    // form. The arguments before the URL may be calls (`r.Context()`), whose strings are read as units.
+    // Only the URL counts: a request value in the method or the body stays quiet.
+    rule!(
+        "code.ssrf",
+        High,
+        go,
+        concat!(
+            r"\bhttp\.(?:PostForm\(|NewRequest\(\s*",
+            go_arg!(),
+            r",|NewRequestWithContext\(\s*",
+            go_arg!(),
+            r",\s*",
+            go_arg!(),
+            r",)\s*[\w.]+\.(?:FormValue|PostFormValue|URL\.Query\(\)\.Get)\("
+        ),
         None,
         "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
         "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
