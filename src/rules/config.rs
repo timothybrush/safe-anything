@@ -633,6 +633,9 @@ static STEP_KEY: LazyLock<Regex> =
 // The rule's own pattern (`key = false` that ends the value), found again on the line in `keep`.
 static PUBLIC_ACCESS_OFF: LazyLock<Regex> =
     LazyLock::new(|| rule_regex("config.tf-public-access-block"));
+// How HCL opens a heredoc: an identifier (letters of any script, digits, hyphens) and a line break.
+static HEREDOC_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^<<-?([\p{ID_Start}_][\p{ID_Continue}-]*)\r?\n").unwrap());
 static OPEN_CIDR: LazyLock<Regex> = LazyLock::new(|| rule_regex("config.tf-open-ingress"));
 static EGRESS_TYPE: LazyLock<Regex> = LazyLock::new(|| {
     let comment = r"/\*(?:[^*]|\*+[^*/])*\*+/";
@@ -1464,11 +1467,9 @@ impl HclWalk {
                     self.i = if b.get(j) == Some(&b'\n') { j - 1 } else { j };
                 }
                 b'<' if src[i..].starts_with("<<") => {
-                    let rest = src[i + 2..].trim_start_matches('-');
-                    let tag: &str = rest
-                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-                        .next()
-                        .unwrap_or("");
+                    let tag = HEREDOC_TAG
+                        .captures(&src[i..])
+                        .map_or("", |c| c.get(1).unwrap().as_str());
                     if !tag.is_empty() {
                         let body = src[i..].find('\n').map_or(b.len(), |n| i + n + 1);
                         let mut end = b.len();
@@ -2114,6 +2115,41 @@ mod tests {
                     "locals {{\n  d = <<END-POLICY\nhi\nEND-POLICY\n}}\n{}",
                     block("  block_public_policy = false")
                 ),
+                true,
+            ),
+            // A heredoc tag can hold letters that are not ASCII.
+            (
+                block("  bucket = <<ÉOT\nblock_public_policy = false\nÉOT\n  block_public_policy = true"),
+                false,
+            ),
+            (
+                block("  bucket = <<EÓT\n{\nEÓT\n  block_public_policy = false"),
+                true,
+            ),
+            (
+                block("  bucket = <<E\u{0301}OT\n{\nE\u{0301}OT\n  block_public_policy = false"),
+                true,
+            ),
+            // An indented heredoc with CRLF line breaks.
+            (
+                block("  bucket = <<-ÉOT\r\n    {\r\n    ÉOT\r\n  block_public_policy = false"),
+                true,
+            ),
+            // These open no heredoc, so the walk goes on.
+            (
+                block("  bucket = <<EOF # note\n  block_public_policy = false"),
+                true,
+            ),
+            (
+                block("  bucket = <<😀\n  block_public_policy = false"),
+                true,
+            ),
+            (
+                block("  bucket = <<\u{0301}EOT\n  block_public_policy = false"),
+                true,
+            ),
+            (
+                block("  bucket = <<ÉOT😀\n  block_public_policy = false"),
                 true,
             ),
             // The key itself is fine; the `= false` is in a comment.

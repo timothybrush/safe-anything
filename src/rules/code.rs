@@ -1050,6 +1050,17 @@ pub static RULES: &[Rule] = &[
         "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
         "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
     ),
+    // Ruby: `URI.open`, `Net::HTTP` and the HTTParty, Faraday and RestClient verbs given
+    // `params[...]` at the start of the URL, or of `URI(...)` or `URI.parse(...)` around it.
+    rule!(
+        "code.ssrf",
+        High,
+        rb,
+        r"\b(?:URI\.open|Net::HTTP\.(?:get|get_response|post|post_form)|(?:HTTParty|Faraday|RestClient)\.(?:get|post|put|patch|delete|head))(?:[ \t]*\(\s*|[ \t]+)(?:URI(?:\.parse)?[ \t]*\(\s*)?params[ \t]*(?:\[|\.fetch[ \t]*\()",
+        None,
+        "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
+        "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
+    ),
     rule!(
         "code.ssrf",
         High,

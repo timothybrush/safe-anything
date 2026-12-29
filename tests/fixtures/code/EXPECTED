@@ -578,3 +578,15 @@ api/handler.go:43 code.ssrf
 api/handler.go:53 code.ssrf
 api/handler.go:54 code.ssrf
 api/handler.go:55 code.ssrf
+api/proxy_controller.rb:3 code.ssrf
+api/proxy_controller.rb:4 code.ssrf
+api/proxy_controller.rb:5 code.ssrf
+api/proxy_controller.rb:6 code.ssrf
+api/proxy_controller.rb:7 code.ssrf
+api/proxy_controller.rb:8 code.ssrf
+api/proxy_controller.rb:9 code.ssrf
+api/proxy_controller.rb:10 code.ssrf
+api/proxy_controller.rb:11 code.ssrf
+api/proxy_controller.rb:12 code.ssrf
+api/proxy_controller.rb:13 code.ssrf
+api/proxy_controller.rb:37 code.ssrf
