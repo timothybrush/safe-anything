@@ -187,3 +187,14 @@ Dockerfile:24 config.docker-add-url
 Dockerfile:31 config.docker-add-url
 Dockerfile:33 config.docker-add-url
 Dockerfile:38 config.docker-add-url
+infra/tls.tf:2 config.weak-tls-version
+infra/tls.tf:6 config.weak-tls-version
+infra/tls.tf:10 config.weak-tls-version
+infra/tls.tf:15 config.weak-tls-version
+infra/tls.tf:21 config.weak-tls-version
+infra/tls.tf:27 config.weak-tls-version
+infra/tls.tf:57 config.weak-tls-version
+infra/tls.tf:62 config.weak-tls-version
+infra/tls.tf:66 config.weak-tls-version
+infra/tls.tf:70 config.weak-tls-version
+infra/tls.tf:75 config.weak-tls-version

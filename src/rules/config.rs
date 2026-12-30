@@ -610,6 +610,17 @@ pub static RULES: &[Rule] = &[
         "Old TLS or SSL versions are enabled; they have known attacks.",
         "Allow only TLSv1.2 and TLSv1.3."
     ),
+    // Terraform: the minimum version in Azure (`"TLS1_0"`, or `"1.0"` on some resources), in a Google
+    // SSL policy (`"TLS_1_0"`) and in CloudFront (`"TLSv1"`, `"TLSv1_2016"`, `"TLSv1.1_2016"`).
+    rule!(
+        "config.weak-tls-version",
+        Medium,
+        terraform,
+        r#"(?m)(?:^|[^\p{ID_Continue}\n".-])(?:min_tls_version|minimum_tls_version|minimum_protocol_version)[ \t]*=[ \t]*"(?:TLS_?1_[01]|1\.[01]|SSLv3|TLSv1(?:(?:\.1)?_2016)?)""#,
+        None,
+        "Old TLS or SSL versions are enabled; they have known attacks.",
+        "Allow only TLSv1.2 and TLSv1.3."
+    ),
 ];
 
 static FROM: LazyLock<Regex> = LazyLock::new(|| {
@@ -636,6 +647,14 @@ static PUBLIC_ACCESS_OFF: LazyLock<Regex> =
 // How HCL opens a heredoc: an identifier (letters of any script, digits, hyphens) and a line break.
 static HEREDOC_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^<<-?([\p{ID_Start}_][\p{ID_Continue}-]*)\r?\n").unwrap());
+// `config.weak-tls-version` has two entries; this is the pattern of the Terraform one.
+static TF_OLD_TLS: LazyLock<Regex> = LazyLock::new(|| {
+    let rule = RULES
+        .iter()
+        .find(|r| r.id == "config.weak-tls-version" && r.pattern.contains("min_tls_version"))
+        .expect("the rule is in RULES");
+    Regex::new(rule.pattern).unwrap()
+});
 static OPEN_CIDR: LazyLock<Regex> = LazyLock::new(|| rule_regex("config.tf-open-ingress"));
 static EGRESS_TYPE: LazyLock<Regex> = LazyLock::new(|| {
     let comment = r"/\*(?:[^*]|\*+[^*/])*\*+/";
@@ -1921,6 +1940,18 @@ pub fn keep(file: &FileInfo, text: &Text, f: &Finding, hcl: &mut HclWalk) -> boo
             PUBLIC_ACCESS_OFF.find_iter(line).any(|m| {
                 hcl.block_at(text.src, start + m.start())
                     .is_some_and(is_public_access_block)
+            })
+        }
+        "config.weak-tls-version" if terraform(file) => {
+            let start = text.line_start(f.line);
+            TF_OLD_TLS.find_iter(text.line(f.line)).any(|m| {
+                // The match may start at the `#` of a comment, so look at the `=`. In an object, a
+                // comma may end the value too.
+                let equals = start + m.start() + m.as_str().find('=').unwrap_or(0);
+                let end = start + m.end();
+                hcl.in_code(text.src, equals)
+                    && (hcl_expr_ends_at(text.src, end)
+                        || hcl_next_sig(text.src, end) == Some(b','))
             })
         }
         "config.weak-tls-version" => old_tls_on(text.line(f.line)),

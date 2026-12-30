@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Config: `config.weak-tls-version` now also reads Terraform: a `min_tls_version`, `minimum_tls_version` or
+  `minimum_protocol_version` set to an old version, such as `"TLS1_0"`, `"1.1"` or `"TLSv1.1_2016"`
+  (#707 by @leninworld).
 - Code: `code.ssrf` now has a Ruby entry: a first argument that starts with `params[...]` or `params.fetch(...)`,
   also inside `URI(...)` or `URI.parse(...)`, in `URI.open`, `Net::HTTP.get`, `get_response`, `post` and
   `post_form`, and in `get`, `post`, `put`, `patch`, `delete` and `head` of HTTParty, Faraday and RestClient
