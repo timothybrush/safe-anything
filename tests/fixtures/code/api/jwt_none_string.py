@@ -1,0 +1,5 @@
+payload = jwt.decode(token, key, algorithms='none')
+payload = jwt.decode(token, key, algorithms="none")
+payload = jwt.decode(token, key, algorithms='HS256')
+transport = connect(host, compression_algorithms='none')
+raise ValueError("algorithms='none' is not allowed")

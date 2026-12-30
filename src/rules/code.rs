@@ -593,7 +593,7 @@ pub static RULES: &[Rule] = &[
         "code.command-injection",
         High,
         js,
-        r#"(?m)(?:^|[^.\w\n]|\b(?:child_process|childProcess|cp)\.)(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|['"][^'"]*['"]\s*\+)"#,
+        r#"(?m)(?:^|[^.\w\n]|\b(?:child_process|childProcess|cp)\.)(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{|['"][^'"]*['"]\s*\+|req(?:uest)?\.(?:query|params|body)\b)"#,
         None,
         CMD_MSG,
         CMD_FIX
@@ -1027,6 +1027,15 @@ pub static RULES: &[Rule] = &[
         "A file path comes straight from the request, so ../ can reach any file on the server (path traversal).",
         "Resolve the path against a fixed base directory and reject results outside it, or map ids to known files."
     ),
+    rule!(
+        "code.path-traversal",
+        High,
+        cs,
+        r"\b(?:File|System\.IO\.File)\.(?:ReadAllText|ReadAllBytes|ReadAllLines|OpenRead|Open|WriteAllText|WriteAllBytes|Delete)\s*\(\s*(?:Request|request)\.(?:QueryString|Query)\b",
+        None,
+        "A file path comes straight from the request, so ../ can reach any file on the server (path traversal).",
+        "Resolve the path against a fixed base directory and reject results outside it, or map ids to known files."
+    ),
     // Ruby: `send_file`, `File.read` / `open` / `delete` / `readlines` and `IO.read` given
     // `params[...]`, alone or interpolated into a path string.
     rule!(
@@ -1051,7 +1060,7 @@ pub static RULES: &[Rule] = &[
         "code.ssrf",
         High,
         py,
-        r"\b(?:requests(?:\.Session\(\))?\.(?:get|post|put|patch|delete|head|options|request)|urlopen|httpx(?:\.(?:Async)?Client\(\))?\.(?:get|post|put|patch|delete|head|options))\s*\(\s*request\.(?:args|form|values|GET|POST|json)",
+        r"\b(?:requests(?:\.Session\(\))?\.(?:get|post|put|patch|delete|head|options|request)|urlopen|httpx(?:\.(?:Async)?Client\(\))?\.(?:get|post|put|patch|delete|head|options)|session\.(?:post|put|patch|head)|(?:await|async\s+with)\s+(?:\w+\.)*session\.(?:get|delete))\s*\(\s*request\.(?:args|form|values|GET|POST|json)",
         None,
         "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
         "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
@@ -1093,6 +1102,24 @@ pub static RULES: &[Rule] = &[
         High,
         rb,
         r"\b(?:URI\.open|Net::HTTP\.(?:get|get_response|post|post_form)|(?:HTTParty|Faraday|RestClient)\.(?:get|post|put|patch|delete|head))(?:[ \t]*\(\s*|[ \t]+)(?:URI(?:\.parse)?[ \t]*\(\s*)?params[ \t]*(?:\[|\.fetch[ \t]*\()",
+        None,
+        "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
+        "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
+    ),
+    rule!(
+        "code.ssrf",
+        High,
+        java,
+        r"\bnew\s+(?:java\s*\.\s*net\s*\.\s*)?URL\s*\(\s*(?:\w+(?:\(\s*\))?\s*\.\s*)*\w*(?i:req)\w*(?:\(\s*\))?\s*\.\s*getParameter\s*\([^}]{0,300}?\.\s*(?:openStream|openConnection)\s*\(",
+        None,
+        "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
+        "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
+    ),
+    rule!(
+        "code.ssrf",
+        High,
+        cs,
+        r"\b(?i:\w*http\w*|_?client|createclient)(?:\([^()\n]*\))?\s*\.\s*(?:GetStringAsync|GetAsync|GetByteArrayAsync|GetStreamAsync|PostAsync|PutAsync|PatchAsync|DeleteAsync)\s*\(\s*(?:Request|request)\.(?:QueryString|Query)\s*(?:\[|\.\s*Get\s*\()",
         None,
         "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
         "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
@@ -1376,7 +1403,7 @@ pub static RULES: &[Rule] = &[
         High,
         js_py,
         // `none` can sit anywhere in the allow list; `[^\]]*` stays inside the list's own brackets.
-        r#"algorithms\s*[:=]\s*(?:[\[(][^\])]*['"](?i:none)['"]|\{[^{}:]*['"](?i:none)['"]\s*[,}])|['"]verify_signature['"]\s*:\s*False|jwt\.decode\([^)]*verify\s*=\s*False"#,
+        r#"algorithms\s*[:=]\s*(?:[\[(][^\])]*['"](?i:none)['"]|\{[^{}:]*['"](?i:none)['"]\s*[,}])|\balgorithms\s*[:=]\s*['"](?i:none)['"]\s*(?:[,;)}]|#|//|(?m:$))|['"]verify_signature['"]\s*:\s*False|jwt\.decode\([^)]*verify\s*=\s*False"#,
         None,
         "JWT signatures are not checked, so anyone can forge a token.",
         "Verify tokens with a fixed list of real algorithms (e.g. RS256 or HS256) and the right key."
@@ -1576,7 +1603,7 @@ pub static RULES: &[Rule] = &[
         "code.debug-enabled",
         Medium,
         py,
-        r#"(?m)^\s*app(?:lication)?\.(?:debug\s*=\s*True\b|config\[["']DEBUG["']\]\s*=\s*True\b|config\.update\([^)]*\bDEBUG\s*=\s*True\b)"#,
+        r#"(?m)^\s*app(?:lication)?\.(?:debug\s*=\s*True\b|config\[["']DEBUG["']\]\s*=\s*True\b|config\.update\((?:[^)]*\bDEBUG\s*=\s*True\b|\s*\{(?:[^(){}#'"]|#[^\n]*\n|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|\((?:[^()]|\([^()]*\))*\)|\{[^{}]*\})*?['"]DEBUG['"]\s*:\s*True\s*[,}#]))"#,
         None,
         "The app runs in debug mode; the debugger can run code and leaks internals.",
         "Turn debug off outside local development (read it from the environment)."
@@ -1663,7 +1690,7 @@ pub static RULES: &[Rule] = &[
         "code.unsafe-deserialization",
         High,
         py,
-        r"\b(?:pickle|dill|cloudpickle)\.loads?\s*\(|\bpickle\.Unpickler\s*\(|\bjsonpickle\.decode\s*\(|\byaml\.unsafe_load\s*\(|\bmarshal\.loads?\s*\(|\b(?:pd|pandas)\.read_pickle\s*\(|\bjoblib\.load\s*\(|\b(?:np|numpy)\.load\s*\([^)\n]*\ballow_pickle\s*=\s*True\b",
+        r"\b(?:pickle|dill|cloudpickle)\.loads?\s*\(|\bpickle\.Unpickler\s*\(|\bjsonpickle\.decode\s*\(|\byaml\.(?:unsafe_load|full_load(?:_all)?)\s*\(|\bmarshal\.loads?\s*\(|\b(?:pd|pandas)\.read_pickle\s*\(|\bjoblib\.load\s*\(|\b(?:np|numpy)\.load\s*\([^)\n]*\ballow_pickle\s*=\s*True\b",
         None,
         DESER_MSG,
         DESER_FIX
@@ -1744,7 +1771,7 @@ pub static RULES: &[Rule] = &[
         "code.file-inclusion",
         Critical,
         php,
-        r"\b(?:include|require)(?:_once)?\s*\(?\s*\$_(?:GET|POST|REQUEST|COOKIE)\b",
+        r#"\b(?:include|require)(?:_once)?\s*\(?\s*(?:['"][^'"\n]*['"]\s*\.\s*)?\$_(?:GET|POST|REQUEST|COOKIE)\b"#,
         None,
         "A file to include comes from the request, so attackers can load other files or remote code.",
         "Map allowed page names to fixed files instead of including request input."
