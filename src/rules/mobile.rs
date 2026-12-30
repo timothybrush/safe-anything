@@ -106,6 +106,16 @@ pub static RULES: &[Rule] = &[
         "Plain HTTP traffic is allowed, so data can be read or changed on the network.",
         "Use HTTPS everywhere; allow cleartext only for specific debug domains."
     ),
+    // WebView: MIXED_CONTENT_ALWAYS_ALLOW lets a https page load http subresources.
+    rule!(
+        "mobile.android-cleartext",
+        Medium,
+        android_code,
+        r"\b(?:setMixedContentMode\s*\(\s*(?:WebSettings\.)?MIXED_CONTENT_ALWAYS_ALLOW\b|mixedContentMode\s*=\s*(?:WebSettings\.)?MIXED_CONTENT_ALWAYS_ALLOW\b)",
+        None,
+        "Plain HTTP traffic is allowed, so data can be read or changed on the network.",
+        "Use HTTPS everywhere; allow cleartext only for specific debug domains."
+    ),
     rule!(
         "mobile.android-exported-provider",
         High,

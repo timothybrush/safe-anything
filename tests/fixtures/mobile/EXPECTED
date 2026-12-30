@@ -19,3 +19,5 @@ src/WebViewer.tsx:7 mobile.webview-file-access
 src/WebViewer.tsx:8 mobile.webview-file-access
 src/session.ts:1 mobile.insecure-storage
 src/session.ts:2 mobile.insecure-storage
+android/app/src/main/java/Web.java:7 mobile.android-cleartext
+android/app/src/main/java/Web.java:8 mobile.android-cleartext

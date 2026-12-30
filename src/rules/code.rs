@@ -307,6 +307,7 @@ const SQLI_MSG: &str = "A SQL query is built from variables by string formatting
 const SQLI_FIX: &str = "Use parameterized queries (placeholders like ?, $1 or %s passed separately) or the ORM's query builder.";
 const SANITIZER: &str =
     r"(?i:purify|(?:\b|_)sanitiz|(?:\b|_)sanitis)|(?-i:[a-z0-9](?:Sanitiz|Sanitis))";
+const HTML_SAFE: &str = r"(?i:purify|(?:\b|_)sanitiz|(?:\b|_)sanitis)|(?-i:[a-z0-9](?:Sanitiz|Sanitis))|^(?:c|ctx|context|res|response|reply|Response|cheerio|\$|doc|pdf)\s*\.html\b";
 const SQLI_SAFE_JS: &str =
     r"\b(?:parseInt|parseFloat|Number|escapeIdentifier|escapeLiteral|escapeId)\s*\(|\.escape\s*\(";
 const SQLI_SAFE_GO: &str = r#"\bstrconv\.(?:Itoa|FormatInt|FormatUint)\(|\bpq\.Quote(?:Identifier|Literal)\(|\bpgx\.Identifier\b|\bstrings\.ReplaceAll\([^,]+,\s*(?:`"`|"\\"")\s*,\s*(?:`""`|"\\"\\"")\s*\)"#;
@@ -355,6 +356,19 @@ pub static RULES: &[Rule] = &[
         Some(
             r#"(?:^\.(?:inner|outer)HTML\s*\+?=\s*(?:(?:''|""|``|'(?:\\.|[^'\\$+])*'|"(?:\\.|[^"\\$+])*"|`(?:\\.|[^`\\$]|\$+(?:\\.|[^`${\\]))*\$*`)|(?:await\s+)?(?:[A-Za-z_$][\w$]*\.)*(?:[A-Za-z0-9_$]*_)?(?i:purify|sanitize|dompurify)[\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\s*\((?:[^()'"`]|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\((?:[^()'"`]|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)*\))*\))?)\s*(?:;|$|//)|^\.insertAdjacentHTML\s*\(\s*(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)\s*,\s*(?:(?:''|""|``|'(?:\\.|[^'\\$+])*'|"(?:\\.|[^"\\$+])*"|`(?:\\.|[^`\\$]|\$+(?:\\.|[^`${\\]))*\$*`)|(?:await\s+)?(?:[A-Za-z_$][\w$]*\.)*(?:[A-Za-z0-9_$]*_)?(?i:purify|sanitize|dompurify)[\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\s*\((?:[^()'"`]|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\((?:[^()'"`]|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)*\))*\))?)\s*\)\s*(?:;|$|//))"#,
         ),
+        "HTML is written from a variable; if it holds user input, scripts run in the page (XSS).",
+        "Use textContent for text, or sanitize the HTML with a library such as DOMPurify first."
+    ),
+    // jQuery / cheerio `.html(value)` writes HTML the way `innerHTML` does. A getter
+    // (`.html()`), a quoted literal, or a sanitizer call stays quiet, and so do Hono's
+    // `c.html(...)`, which answers a request, cheerio's `$.html(...)`, which reads, and jsPDF's
+    // `doc.html(...)`, which draws.
+    rule!(
+        "code.xss-inner-html",
+        Medium,
+        js,
+        r#"(?:[\w$]+|[)\]])\s*\.html\s*\(\s*(?:[A-Za-z_$]|`[^`\n]*\$\{)"#,
+        Some(HTML_SAFE),
         "HTML is written from a variable; if it holds user input, scripts run in the page (XSS).",
         "Use textContent for text, or sanitize the HTML with a library such as DOMPurify first."
     ),
@@ -489,6 +503,28 @@ pub static RULES: &[Rule] = &[
         code,
         r"(?m)(?:^|[^\w.$\n])eval\s*\(|\b(?:window|globalThis|global)\.eval\s*\(|\bnew\s+Function\s*\(",
         Some(r#"^new\s+Function\s*\(\s*(?:(?:'[^']*'|"[^"]*")\s*,?\s*)+\)"#),
+        "Code is evaluated from a string at run time; if any part comes from input, an attacker can run code.",
+        "Remove eval. Parse data with JSON.parse / json.loads, or map allowed inputs to functions."
+    ),
+    // JavaScript: `Function(...)` compiles a string without `new` too. A method or class of that
+    // name on an object, such as `lambda.Function(...)` in the AWS CDK, runs no string.
+    rule!(
+        "code.eval",
+        High,
+        js,
+        r"(?m)(?:^|[^\w.$\n])Function\s*\(",
+        Some(r#"^.?Function\s*\(\s*(?:(?:'[^']*'|"[^"]*")\s*,?\s*)+\)"#),
+        "Code is evaluated from a string at run time; if any part comes from input, an attacker can run code.",
+        "Remove eval. Parse data with JSON.parse / json.loads, or map allowed inputs to functions."
+    ),
+    // PHP: `create_function` compiles a string of code the way `eval` does (removed in PHP 8,
+    // still in older trees).
+    rule!(
+        "code.eval",
+        High,
+        php,
+        r"\bcreate_function\s*\(",
+        None,
         "Code is evaluated from a string at run time; if any part comes from input, an attacker can run code.",
         "Remove eval. Parse data with JSON.parse / json.loads, or map allowed inputs to functions."
     ),
@@ -1006,7 +1042,7 @@ pub static RULES: &[Rule] = &[
         "code.ssrf",
         High,
         js,
-        r"\b(?:fetch|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|got|needle|http\.get|https\.get|request)\s*\(\s*req\.(?:query|params|body)",
+        r"\b(?:fetch|axios(?:\.(?:get|post|put|patch|delete|head|options|request))?|got|needle|http\.get|https\.get|request)\s*\(\s*req\.(?:query|params|body)|\baxios(?:\.(?:get|post|put|patch|delete|head|options|request))?\s*\(\s*\{[^{}]*\burl\s*:\s*req\.(?:query|params|body)",
         None,
         "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
         "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
@@ -1015,7 +1051,7 @@ pub static RULES: &[Rule] = &[
         "code.ssrf",
         High,
         py,
-        r"\b(?:requests\.(?:get|post|put|patch|delete|head|options|request)|urlopen|httpx\.(?:get|post|put|patch|delete|head|options))\s*\(\s*request\.(?:args|form|values|GET|POST|json)",
+        r"\b(?:requests(?:\.Session\(\))?\.(?:get|post|put|patch|delete|head|options|request)|urlopen|httpx(?:\.(?:Async)?Client\(\))?\.(?:get|post|put|patch|delete|head|options))\s*\(\s*request\.(?:args|form|values|GET|POST|json)",
         None,
         "The server fetches a URL taken from the request, so users can reach internal services (SSRF).",
         "Allow only known hosts, block private and link-local addresses, and never pass the raw URL through."
@@ -1121,6 +1157,18 @@ pub static RULES: &[Rule] = &[
         Medium,
         jvm,
         r#"\.\s*sendRedirect\s*\(\s*\w+(?:\(\s*\))?(?:\s*\.\s*\w+(?:\(\s*\))?)*\s*\.\s*getParameter\s*\(|"redirect:"\s*\+\s*\w+(?:\(\s*\))?(?:\s*\.\s*\w+(?:\(\s*\))?)*\s*\.\s*getParameter\s*\("#,
+        None,
+        "The redirect target is taken from the request, so a crafted link can send users to any site from your domain (open redirect).",
+        "Redirect only to a fixed path or a URL on an allow list; never pass request input straight to redirect."
+    ),
+    // ASP.NET: `Response.Redirect(Request.QueryString[...])` and ASP.NET Core
+    // `Redirect(Request.Query[...])` / `Results.Redirect(request.Query[...])`.
+    // `LocalRedirect` stays on the same host, so it stays quiet.
+    rule!(
+        "code.open-redirect",
+        Medium,
+        cs,
+        r"\b(?:Response\.)?Redirect(?:Permanent)?\s*\(\s*(?:Request|request)\.(?:QueryString|Query)\b|\bResults\.Redirect\s*\(\s*request\.Query\b",
         None,
         "The redirect target is taken from the request, so a crafted link can send users to any site from your domain (open redirect).",
         "Redirect only to a fixed path or a URL on an allow list; never pass request input straight to redirect."
@@ -1328,7 +1376,7 @@ pub static RULES: &[Rule] = &[
         High,
         js_py,
         // `none` can sit anywhere in the allow list; `[^\]]*` stays inside the list's own brackets.
-        r#"algorithms\s*[:=]\s*\[[^\]]*['"](?i:none)['"]|['"]verify_signature['"]\s*:\s*False|jwt\.decode\([^)]*verify\s*=\s*False"#,
+        r#"algorithms\s*[:=]\s*(?:[\[(][^\])]*['"](?i:none)['"]|\{[^{}:]*['"](?i:none)['"]\s*[,}])|['"]verify_signature['"]\s*:\s*False|jwt\.decode\([^)]*verify\s*=\s*False"#,
         None,
         "JWT signatures are not checked, so anyone can forge a token.",
         "Verify tokens with a fixed list of real algorithms (e.g. RS256 or HS256) and the right key."
@@ -1521,14 +1569,14 @@ pub static RULES: &[Rule] = &[
         "Turn debug off outside local development (read it from the environment)."
     ),
     // Flask turns the debugger on outside `.run(...)` too: `app.debug = True` and
-    // `app.config["DEBUG"] = True` (also `app.config.update(DEBUG=True)`). A False value or a
-    // non-constant one stays quiet, and a `debug` attribute on another object (self.debug) is
-    // not Flask's switch.
+    // `app.config["DEBUG"] = True` (also `app.config.update(DEBUG=True)`). The WSGI name
+    // `application` is the same switch. A False value or a non-constant one stays quiet, and a
+    // `debug` attribute on another object (self.debug) is not Flask's switch.
     rule!(
         "code.debug-enabled",
         Medium,
         py,
-        r#"(?m)^\s*app\.(?:debug\s*=\s*True\b|config\[["']DEBUG["']\]\s*=\s*True\b|config\.update\([^)]*\bDEBUG\s*=\s*True\b)"#,
+        r#"(?m)^\s*app(?:lication)?\.(?:debug\s*=\s*True\b|config\[["']DEBUG["']\]\s*=\s*True\b|config\.update\([^)]*\bDEBUG\s*=\s*True\b)"#,
         None,
         "The app runs in debug mode; the debugger can run code and leaks internals.",
         "Turn debug off outside local development (read it from the environment)."

@@ -1040,7 +1040,7 @@ pub fn findings(packages: &[Package], found: HashMap<usize, Vec<Advisory>>) -> V
 }
 
 /// A version split for comparing: the epoch (PyPI only), the numbers of the release,
-/// whether it is a pre-release (-1), a release (0) or a post-release (1, PyPI only),
+/// whether it is a pre-release (-1), a release (0) or a post-release (1, PyPI and Packagist),
 /// and the words and numbers that follow the release.
 struct Version {
     epoch: String,
@@ -1148,8 +1148,14 @@ impl Version {
             }
         }
         flush(&mut word, &mut number, &mut tags);
-        let post = pypi
-            && matches!(tags.first(), Some(Tag::Word(_, w)) if ["post", "rev", "r"].contains(&w.as_str()));
+        let post = match (ecosystem, tags.first_mut()) {
+            ("Packagist", Some(Tag::Word(_, w))) if matches!(w.as_str(), "p" | "pl" | "patch") => {
+                *w = "patch".into();
+                true
+            }
+            ("PyPI", Some(Tag::Word(_, w))) => matches!(w.as_str(), "post" | "rev" | "r"),
+            _ => false,
+        };
         let stage = if tags.is_empty() {
             0
         } else if post {
@@ -2266,6 +2272,42 @@ require j.k/m v1.0.0
         ] {
             assert_eq!(version_cmp("PyPI", a, b), want, "{a} vs {b}");
             assert_eq!(version_cmp("PyPI", b, a), want.reverse(), "{b} vs {a}");
+        }
+    }
+
+    #[test]
+    fn packagist_versions_order_patches_after_releases() {
+        use std::cmp::Ordering::*;
+        for (a, b, want) in [
+            ("2.4.6", "2.4.6-p1", Less),
+            ("2.4.6-p1", "2.4.6-p2", Less),
+            ("2.4.6-p2", "2.4.6-p10", Less),
+            ("2.4.6-p10", "2.4.7-beta1", Less),
+            ("2.4.7-beta1", "2.4.7", Less),
+            ("2.4.6-p1", "2.4.6-pl1", Equal),
+            ("2.4.6-pl1", "2.4.6-patch1", Equal),
+            ("1.0.0-RC1", "1.0.0", Less),
+        ] {
+            assert_eq!(version_cmp("Packagist", a, b), want, "{a} vs {b}");
+            assert_eq!(version_cmp("Packagist", b, a), want.reverse(), "{b} vs {a}");
+        }
+    }
+
+    #[test]
+    fn packagist_advisories_suggest_newer_patches() {
+        let mut p = package("magento/community-edition", 1);
+        p.ecosystem = "Packagist".into();
+        for (current, events, want) in [
+            ("2.4.8", json!([{"fixed": "2.4.8-p3"}]), "2.4.8-p3"),
+            (
+                "2.4.7-p1",
+                json!([{"fixed": "2.4.7"}, {"fixed": "2.4.7-p5"}]),
+                "2.4.7-p5",
+            ),
+        ] {
+            p.version = current.into();
+            let d = json!({"affected": [affecting(&p.name, &p.ecosystem, events)]});
+            assert_eq!(advisory("X", &d, &p).fixed.as_deref(), Some(want));
         }
     }
 

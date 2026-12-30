@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Dependencies: Composer patch releases (`-p`, `-pl` and `-patch`) now sort after the release they patch, so
+  the suggested fix can be one, such as Magento's `2.4.8-p3` (#709 by @leninworld).
+- Code: `code.eval` now also reports JavaScript's `Function(...)` without `new`, which compiles a string the same way
+  `new Function` does. A call whose arguments are all string literals stays quiet, and so does `lambda.Function(...)`.
+- Code: `code.debug-enabled` now also reports Flask's debugger on the WSGI name `application`
+  (`application.debug = True`, `application.config["DEBUG"] = True`). `application.debug = False` stays quiet.
+- Code: `code.jwt-none` now also reports PyJWT's `algorithms` as a tuple or set that contains `none`
+  (`algorithms=("none",)`). A tuple of real algorithms stays quiet.
+- Code: `code.ssrf` now also reports Axios when the request URL is a `url` field on the options object
+  (`axios({ url: req.query.url })`). A fixed URL stays quiet.
+- Code: `code.ssrf` now also reports a request URL passed to `requests.Session().get`, `httpx.Client().get`
+  and `httpx.AsyncClient().get`. A fixed URL on those clients stays quiet.
+- Code: `code.open-redirect` now has a C# entry: `Response.Redirect(Request.QueryString[...])`,
+  ASP.NET Core `Redirect(Request.Query[...])` and `Results.Redirect(request.Query[...])`.
+  `LocalRedirect` and a fixed path stay quiet.
+- Code: `code.xss-inner-html` now also reports jQuery/cheerio `.html(value)` when the value is a
+  variable or a template with `${...}`. `.html()`, a quoted literal, a sanitizer call, Hono's
+  `c.html(...)`, cheerio's `$.html(...)` and jsPDF's `doc.html(...)` stay quiet.
+- Code: `code.eval` now also reports PHP's `create_function(...)`, which compiles a string of code
+  the way `eval` does.
+- Mobile: `mobile.android-cleartext` now also reports a WebView set to `MIXED_CONTENT_ALWAYS_ALLOW`,
+  which lets a https page load http subresources. `MIXED_CONTENT_NEVER_ALLOW` stays quiet.
 - Config: `config.weak-tls-version` now also reads Terraform: a `min_tls_version`, `minimum_tls_version` or
   `minimum_protocol_version` set to an old version, such as `"TLS1_0"`, `"1.1"` or `"TLSv1.1_2016"`
   (#707 by @leninworld).

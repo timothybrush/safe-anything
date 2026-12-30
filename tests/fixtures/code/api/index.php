@@ -28,3 +28,5 @@ $o2 = unserialize(base64_decode($_COOKIE["state"]));
 curl_setopt($ch, CURLOPT_URL, $_GET['url']);
 curl_setopt_array($ch, [CURLOPT_URL => $_POST['url'], CURLOPT_RETURNTRANSFER => true]);
 curl_setopt($ch, CURLOPT_URL, "https://api.example.com/v1/items");
+$fn = create_function('$a', $code);
+$ok = create_function('$a', 'return $a;');
