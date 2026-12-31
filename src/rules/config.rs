@@ -123,6 +123,17 @@ fn scalar_end(bytes: &[u8], at: usize) -> usize {
     end.min(bytes.len())
 }
 
+/// How long the anchor or tag at the start of `bytes` is. A verbatim tag
+/// (`!<tag:yaml.org,2002:str>`) ends at its `>`, the others at a space or a flow indicator.
+fn property_len(bytes: &[u8]) -> usize {
+    let verbatim = bytes.starts_with(b"!<");
+    let ends: &[u8] = if verbatim { b">" } else { b",[]{}" };
+    bytes
+        .iter()
+        .position(|c| c.is_ascii_whitespace() || ends.contains(c))
+        .map_or(bytes.len(), |at| at + usize::from(bytes[at] == b'>'))
+}
+
 /// Reads the `{ ... }` or `[ ... ]` at `start`, which can go on over many lines, and returns where it
 /// ends. `key` owns it, and `parent` is the key above. Only a quoted value in it can hold the braces
 /// of a `${{ }}`.
@@ -179,9 +190,7 @@ fn read_flow<'a>(
                 at += src[at..].find('\n').unwrap_or(src.len() - at);
             }
             b'&' | b'!' => {
-                at += src[at..]
-                    .find(|c: char| c.is_whitespace() || ",[]{}".contains(c))
-                    .unwrap_or(src.len() - at);
+                at += property_len(&bytes[at..]);
             }
             _ if byte.is_ascii_whitespace() => at += 1,
             _ => {
@@ -1256,21 +1265,10 @@ fn yaml_comment_start(line: &str) -> Option<usize> {
             (None, b'#') if i == 0 || matches!(b[i - 1], b' ' | b'\t') => return Some(i),
             (None, b'"' | b'\'') if scalar_start => quote = Some(b[i]),
             (None, b'&' | b'!' | b'?') if scalar_start => {
-                // Skip the whole anchor or tag, whose `-`, `:` or `,` start nothing: a verbatim
-                // `!<...>` ends at its `>`, the others at a space or a flow indicator.
-                let rest = &b[i..];
-                let len = match (rest[0], rest.get(1)) {
-                    (b'?', _) => 1,
-                    (b'!', Some(b'<')) => rest
-                        .iter()
-                        .position(|&c| c == b'>')
-                        .map_or(rest.len(), |p| p + 1),
-                    _ => rest
-                        .iter()
-                        .position(|&c| c.is_ascii_whitespace() || b",[]{}".contains(&c))
-                        .unwrap_or(rest.len()),
-                };
-                i += len - 1;
+                // Skip the whole anchor or tag, whose `-`, `:` or `,` start nothing.
+                if b[i] != b'?' {
+                    i += property_len(&b[i..]) - 1;
+                }
                 property = true;
                 scalar_start = false;
             }
@@ -2023,6 +2021,22 @@ fn old_tls_on(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_property_ends_before_the_value_or_the_flow_indicator_after_it() {
+        for (text, property) in [
+            ("&note-id 'a'", "&note-id"),
+            ("&x,foo", "&x"),
+            ("&<x, y>", "&<x"),
+            ("!!str}", "!!str"),
+            ("!<tag:yaml.org,2002:str> 'a'", "!<tag:yaml.org,2002:str>"),
+            ("!<x>}", "!<x>"),
+            ("!<x y>", "!<x"),
+            ("!", "!"),
+        ] {
+            assert_eq!(&text[..property_len(text.as_bytes())], property, "{text}");
+        }
+    }
 
     #[test]
     fn yaml_comment_starts_at_a_hash_after_space_outside_quotes() {

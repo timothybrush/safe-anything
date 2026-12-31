@@ -283,5 +283,9 @@ jobs:
       - env:
           PAGE: ${{ github.event.pages[0].page_name }}
         run: echo "$PAGE"
+  verbatim-tag:
+    steps:
+      - { run: !<tag:yaml.org,2002:str> "echo # ${{ github.head_ref }}" }
+      - run: echo ${{ github.head_ref }}
 concurrency:
   group: ci-${{ github.head_ref || github.run_id }}
